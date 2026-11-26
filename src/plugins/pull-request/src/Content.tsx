@@ -7,6 +7,7 @@ import {
   Input,
   Select,
   TabPanel,
+  Textarea,
 } from '../../../components/Controls';
 import { useEffect, useRef, useState } from 'react';
 import { useSdk, useTabInteractions, useSessionSettings } from '../../../sdk';
@@ -20,9 +21,15 @@ import {
   pipelineStatus,
   updatePipelineTag,
 } from './status-tag';
+import { AgentPicker } from '../../../components/AgentPicker';
+import { availableSendTargets } from '../../../components/tab-send';
+import { agentQueues } from '../../../components/agent-queue-service';
 import { Checkbox } from '../../../components/Checkbox';
 import { refreshSeconds, DEFAULT_REFRESH_SECONDS } from './settings';
 import {
+  DEFAULT_REVIEW_PROMPT,
+  reviewsWithComments,
+  reviewPrompt,
   otherReviews,
   unreadReviews,
   acknowledgeReviews,
@@ -135,6 +142,32 @@ export function PullRequestContent({
       stale: !!error || busy || !data,
     }),
   });
+  const automation = (
+    tab.config as {
+      reviewAutomation?: { enabled: boolean; agentId?: number; prompt: string };
+    } | null
+  )?.reviewAutomation;
+  const [automationEnabled, setAutomationEnabled] = useState(automation?.enabled ?? false);
+  const [automationAgent, setAutomationAgent] = useState<number | undefined>(automation?.agentId);
+  const [automationPrompt, setAutomationPrompt] = useState(
+    automation?.prompt ?? DEFAULT_REVIEW_PROMPT,
+  );
+  const [agentTargets, setAgentTargets] = useState<{ id: number; name: string }[]>([]);
+  useEffect(() => {
+    setAutomationEnabled(automation?.enabled ?? false);
+    setAutomationAgent(automation?.agentId);
+    setAutomationPrompt(automation?.prompt ?? DEFAULT_REVIEW_PROMPT);
+  }, [automation?.enabled, automation?.agentId, automation?.prompt]);
+  async function loadAgents() {
+    try {
+      setAgentTargets(await availableSendTargets(sdk.tabs, session.id, tab.id));
+    } catch (error) {
+      setError(String(error));
+    }
+  }
+  useEffect(() => {
+    if (configurationOpen) void loadAgents();
+  }, [configurationOpen]);
   const [saving, setSaving] = useState(false);
   const configurationDialog = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -260,6 +293,37 @@ export function PullRequestContent({
         reviewSnapshot.current = { key, reviews };
         setUnread(nextUnread);
         await syncReviewTag(nextUnread.length > 0, request);
+        if (request !== generation.current) return;
+        // Separate from the read cursor: viewing reviews must not suppress delivery.
+        const deliveryKey = `${key}:automation:${tab.id}`;
+        const deliveryCursor = readCursor(deliveryKey);
+        const newReviews = deliveryCursor
+          ? reviewsWithComments(unreadReviews(reviews, deliveryCursor))
+          : [];
+        if (automation?.enabled && automation.agentId && newReviews.length) {
+          const text = reviewPrompt(automation.prompt, result.url, newReviews);
+          // Reserve before enqueueing: an interrupted attempt must never silently replay.
+          localStorage.setItem(
+            deliveryKey,
+            JSON.stringify(acknowledgeReviews(reviews, deliveryCursor ?? undefined)),
+          );
+          try {
+            agentQueues().enqueue(session.id, automation.agentId, {
+              sourceId: tab.id,
+              text,
+              label: `PR review: ${result.title}`,
+            });
+          } catch (error) {
+            // Enqueue failures occur before delivery; retain these reviews for a later refresh.
+            localStorage.setItem(deliveryKey, JSON.stringify(deliveryCursor));
+            throw error;
+          }
+        } else {
+          localStorage.setItem(
+            deliveryKey,
+            JSON.stringify(acknowledgeReviews(reviews, deliveryCursor ?? undefined)),
+          );
+        }
       }
     } catch (error) {
       if (request === generation.current) setError(String(error));
@@ -336,8 +400,24 @@ export function PullRequestContent({
         intervalDraft === ''
           ? null
           : refreshSeconds({ refreshIntervalSeconds: Number(intervalDraft) });
+      if (automationEnabled) {
+        if (!automationAgent) throw new Error(t('Choose an agent'));
+        reviewPrompt(automationPrompt, data?.url ?? '', []);
+      }
+      const snapshot = reviewSnapshot.current;
+      if (snapshot && (!automation?.enabled || automation.agentId !== automationAgent)) {
+        localStorage.setItem(
+          `${snapshot.key}:automation:${tab.id}`,
+          JSON.stringify(acknowledgeReviews(snapshot.reviews)),
+        );
+      }
       const current = await sdk.storage.read('session');
       await sdk.storage.configure({
+        reviewAutomation: {
+          enabled: automationEnabled,
+          agentId: automationAgent,
+          prompt: automationPrompt,
+        },
         refreshIntervalSeconds: seconds,
         pullRequest: associationLocalDraft ? association : null,
       });
@@ -417,6 +497,36 @@ export function PullRequestContent({
           onChange={(event) => setIntervalDraft(event.target.value)}
         />
       </label>
+      <label className="checkbox-field">
+        <Checkbox
+          checked={automationEnabled}
+          onChange={(event) => {
+            setAutomationEnabled(event.target.checked);
+            void loadAgents();
+          }}
+        />
+        {t('Automatically send new review comments to an agent')}
+      </label>
+      <AgentPicker
+        sessionId={session.id}
+        targets={agentTargets}
+        target={automationAgent}
+        onChange={setAutomationAgent}
+        onFocus={() => void loadAgents()}
+      />
+      <label>
+        {t('Review correction prompt')}
+        <Textarea
+          value={automationPrompt}
+          onChange={(event) => setAutomationPrompt(event.target.value)}
+          rows={5}
+        />
+      </label>
+      <p className="muted">
+        {t(
+          'Only new reviews with comments trigger a message. Review links are appended; delivery waits until the selected agent is idle.',
+        )}
+      </p>
       <div className="dialog-actions">
         {configurationOpen && (
           <Button type="button" disabled={saving} onClick={dismissConfiguration}>

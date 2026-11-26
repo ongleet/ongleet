@@ -205,6 +205,11 @@ export async function fetchPullRequest(
                 }
                 state
                 submittedAt
+                body
+                url
+                comments {
+                  totalCount
+                }
               }
               pageInfo {
                 hasNextPage
@@ -271,6 +276,11 @@ export async function fetchPullRequest(
                   }
                   state
                   submittedAt
+                  body
+                  url
+                  comments {
+                    totalCount
+                  }
                 }
                 pageInfo {
                   hasNextPage

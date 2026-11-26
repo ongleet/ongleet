@@ -31,6 +31,24 @@
             "description": "Positive PR number."
           }
         }
+      },
+      "reviewAutomation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["enabled", "prompt"],
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "agentId": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "prompt": {
+            "type": "string",
+            "maxBytes": 7000
+          }
+        }
       }
     }
   },
@@ -45,7 +63,7 @@
   "label": "Pull request",
   "sdkVersion": 1,
   "defaults": {},
-  "capabilities": ["env", "http", "credentials", "desktop", "storage"],
+  "capabilities": ["env", "http", "credentials", "desktop", "storage", "tabs"],
   "runtime": null,
   "entrypoint": "src/entrypoint.tsx",
   "interactions": {

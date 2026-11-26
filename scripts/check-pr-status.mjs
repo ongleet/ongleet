@@ -6,6 +6,8 @@ import {
 } from '../src/plugins/pull-request/src/status-tag.ts';
 import { refreshSeconds } from '../src/plugins/pull-request/src/settings.ts';
 import {
+  reviewsWithComments,
+  reviewPrompt,
   otherReviews,
   unreadReviews,
   acknowledgeReviews,
@@ -623,4 +625,43 @@ test('linked issues paginate across repositories and reject incomplete snapshots
     if (fail) await assert.rejects(result, /offline/);
     else assert.deepEqual((await result).issues, [first, second]);
   }
+});
+
+test('review automation ignores old feedback and approvals without comments, preserves unread state', () => {
+  const old = { ...review('old', 'alice', '2026-10-25T10:00:00Z'), body: 'Fix this' };
+  const approved = review('approved', 'alice', '2026-10-25T11:00:00Z');
+  const inline = {
+    ...review('inline', 'bob', '2026-10-25T11:00:00Z'),
+    comments: { totalCount: 2 },
+  };
+  const summary = {
+    ...review('summary', 'bob', '2026-10-25T11:00:00Z'),
+    body: 'Please handle errors',
+  };
+  const blank = {
+    ...review('blank', 'bob', '2026-10-25T11:00:00Z'),
+    body: '  ',
+    comments: { totalCount: 0 },
+  };
+  const reviews = [old, approved, inline, summary, blank];
+  const cursor = acknowledgeReviews([old]);
+  assert.deepEqual(reviewsWithComments(unreadReviews(reviews, cursor)), [inline, summary]);
+  assert.deepEqual(
+    reviewsWithComments(unreadReviews(reviews, acknowledgeReviews(reviews, cursor))),
+    [],
+  );
+  assert.equal(unreadReviews(reviews, cursor).length, 4);
+});
+
+test('review prompt includes custom instructions and exact review links within the PTY budget', () => {
+  const text = reviewPrompt('Fix relevant findings', 'https://github.com/a/b/pull/1', [
+    {
+      ...review('one', 'alice', '2026-10-25T10:00:00Z'),
+      url: 'https://github.com/a/b/pull/1#pullrequestreview-123',
+    },
+  ]);
+  assert.match(text, /^Fix relevant findings/);
+  assert.match(text, /alice: https:\/\/github.com\/a\/b\/pull\/1#pullrequestreview-123/);
+  assert.throws(() => reviewPrompt('  ', 'url', []), /nonempty/);
+  assert.throws(() => reviewPrompt('é'.repeat(4096), 'url', []), /8 KiB/);
 });

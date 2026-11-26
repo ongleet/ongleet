@@ -1,5 +1,11 @@
 // English source messages are stable catalog keys. Preserve spaces in fragments.
 export const fr: Record<string, string> = {
+  'Automatically send new review comments to an agent':
+    'Envoyer automatiquement les nouveaux commentaires de review à un agent',
+  'Review correction prompt': 'Prompt de correction des reviews',
+  'Only new reviews with comments trigger a message. Review links are appended; delivery waits until the selected agent is idle.':
+    'Seules les nouvelles reviews avec commentaires déclenchent un message. Les liens des reviews sont ajoutés ; l’envoi attend que l’agent sélectionné soit inactif.',
+
   'Session hooks': 'Scripts de session',
   'Before session archive': 'Avant l’archivage de la session',
   'Before permanent session deletion': 'Avant la suppression définitive de la session',
