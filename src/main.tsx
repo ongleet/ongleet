@@ -1,3 +1,4 @@
+import { NotificationBadge, notificationCount } from './components/NotificationBadge';
 import { useOpeningHighlight } from './components/useOpeningHighlight';
 import { loadTabTitles, openTabTitles, saveTabTitles } from './tab-titles';
 import { useRenderDiagnostic } from './render-diagnostics';
@@ -520,6 +521,7 @@ function SessionPane({
                     >
                       <PluginIcon kind={tab.kind} />
                       <span className="tab-name">{tabTitles[tab.id] ?? tab.name}</span>
+                      <NotificationBadge count={notificationCount([tab])} />
                       {statuses[tab.id]?.state === 'exited' && (
                         <span>({(statuses[tab.id] as { code: number }).code})</span>
                       )}

@@ -164,6 +164,26 @@ function AttachedPlugin({ plugin, props }: { plugin: TabPlugin; props: HostProps
     if (sdk && plugin.capabilities?.includes('tabs'))
       return attachAgentQueues(sdk, props.session.id, props.tab.id);
   }, [sdk, props.session.id, props.tab.id, plugin]);
+  useEffect(() => {
+    if (!sdk) return;
+    const update = () => {
+      void sdk.tab
+        .setNotificationFocus(
+          props.visible && document.hasFocus() && document.visibilityState === 'visible',
+        )
+        .catch(console.error);
+    };
+    update();
+    window.addEventListener('focus', update);
+    window.addEventListener('blur', update);
+    document.addEventListener('visibilitychange', update);
+    return () => {
+      window.removeEventListener('focus', update);
+      window.removeEventListener('blur', update);
+      document.removeEventListener('visibilitychange', update);
+      void sdk.tab.setNotificationFocus(false).catch(console.error);
+    };
+  }, [sdk, props.visible]);
   if (!sdk) return error ? <p role="alert">{error}</p> : null;
   return (
     <SdkContext.Provider value={sdk}>

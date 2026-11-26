@@ -326,3 +326,19 @@ by individual hooks as a shared tag. The reserved `Codex` display replaces legac
 tags of that name. Counted indicators show questions/approvals in orange, work
 (including tool calls) in blue, idle in green and stopped in gray; hover details
 list member tabs. Empty groups and summaries without participating tabs are hidden.
+
+## Tab notifications
+
+Plugins own keyed unread counts through `sdk.tab.setNotification(key, count = 1)`
+and `sdk.tab.removeNotification(key)`. Setting a key replaces its count, preserving
+other keys and tabs. Each tab accepts up to 16 keys of at most 80 bytes. Counts are
+runtime state, cleared on close or app restart. Session badges sum open tabs.
+The host reports visibility and window focus; focusing a visible tab acknowledges
+all its notifications and suppresses further unread counts while it remains viewed.
+Both visible panes in a split layout are considered viewed.
+
+Codex hooks persist a per-launch completed-response sequence. Only `Stop` during
+an active matching turn increments it; interrupts, exits, subagents and duplicate
+stops do not. The registry tracks the last observed sequence per launch, so
+coalesced activity updates preserve counts without repeated delivery duplicates.
+No transcript parsing, desktop notification permission or polling is required.

@@ -39,6 +39,7 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 export function createSdk(id: number, setTitle: (title: string | null) => void) {
   const attachment = crypto.randomUUID();
   let disposed = false;
+  let notificationFocusUpdate = Promise.resolve();
   const ready = call<void>('sdk_attach', { id, attachment });
   let interactionCleanup: (() => void) | undefined;
   let interactionRegistration = Promise.resolve();
@@ -95,7 +96,12 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         interaction<import('./types').TabCapabilities>(tabId, 'capabilities'),
       state: (tabId: number, args: Record<string, unknown> = {}) =>
         interaction<{
-          tab: { id: number; sessionId: number; kind: string; name: string };
+          tab: {
+            id: number;
+            sessionId: number;
+            kind: string;
+            name: string;
+          };
           state: import('./types').TabState;
           responseMs: number;
         }>(tabId, 'state', args),
@@ -106,6 +112,16 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
       },
     },
     tab: {
+      setNotification: (key: string, count = 1) =>
+        request<void>('setTabNotification', { key, count }),
+      removeNotification: (key: string) => request<void>('setTabNotification', { key, count: 0 }),
+      setNotificationFocus: (focused: boolean) => {
+        const update = notificationFocusUpdate.then(() =>
+          request<void>('setTabNotificationFocus', { focused }),
+        );
+        notificationFocusUpdate = update.catch(() => {});
+        return update;
+      },
       setTag: (key: string, tag: SessionTag) => request<SessionTag[]>('setTabTag', { key, tag }),
       removeTag: (key: string) => request<SessionTag[]>('setTabTag', { key, tag: null }),
       registerInteractions: (handlers: InteractionHandlers) => {

@@ -107,6 +107,13 @@ pub enum Request {
     RemoveSessionTag {
         name: String,
     },
+    SetTabNotification {
+        key: String,
+        count: u32,
+    },
+    SetTabNotificationFocus {
+        focused: bool,
+    },
     SetTabTag {
         key: String,
         tag: Option<crate::session::SessionTag>,
@@ -185,6 +192,7 @@ pub async fn sdk_detach(
     if guard.sdk_attachments.get(&id) == Some(&attachment) {
         guard.cancel_plugin_work(id).map_err(SdkError::from)?;
         guard.sdk_attachments.remove(&id);
+        let _ = guard.set_tab_notification_focus(id, false);
     }
     Ok(())
 }
@@ -208,6 +216,8 @@ pub async fn sdk_request(
         Request::DeleteFile { .. } => "deleteFile",
         Request::AddSessionTag { .. } => "addSessionTag",
         Request::RemoveSessionTag { .. } => "removeSessionTag",
+        Request::SetTabNotification { .. } => "setTabNotification",
+        Request::SetTabNotificationFocus { .. } => "setTabNotificationFocus",
         Request::SetTabTag { .. } => "setTabTag",
         Request::SessionTags => "sessionTags",
         Request::Configure { .. } => "configure",
@@ -349,6 +359,8 @@ pub async fn sdk_request(
             | Request::ReplaceData { .. }
             | Request::AddSessionTag { .. }
             | Request::RemoveSessionTag { .. }
+            | Request::SetTabNotification { .. }
+            | Request::SetTabNotificationFocus { .. }
             | Request::SetTabTag { .. }
     );
     // Register jobs before releasing ownership; close/detach can then cancel them.
@@ -522,6 +534,14 @@ pub async fn sdk_request(
                             .ok_or("Session unavailable")?
                             .tags,
                     )
+                }
+                Request::SetTabNotification { key, count } => {
+                    guard.set_tab_notification(id, key, count)?;
+                    Ok(serde_json::Value::Null)
+                }
+                Request::SetTabNotificationFocus { focused } => {
+                    guard.set_tab_notification_focus(id, focused)?;
+                    Ok(serde_json::Value::Null)
                 }
                 Request::SetTabTag { key, tag } => {
                     let snapshot = guard.set_tab_tag(id, key, tag)?;

@@ -137,6 +137,7 @@ impl MetadataStore {
                         Ok(PluginTab {
                             runtime_present: false,
                             codex_activity: None,
+                            notifications: Default::default(),
                             id: read_id(row.id)?,
                             name: row.name,
                             kind: row.kind,

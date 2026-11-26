@@ -198,6 +198,9 @@ impl SessionRegistry {
         self.terminals.get_mut(&key).unwrap().close()?;
         self.terminals.remove(&key);
         self.codex_activity.remove(&key);
+        self.tab_notifications.remove(&key);
+        self.focused_tabs.remove(&key);
+        self.completed_turns.remove(&key);
         Ok(key)
     }
 

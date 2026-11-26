@@ -50,7 +50,10 @@ Session descriptions record context for people and agents; edit them in session 
 or with `ongleet session configure ID --description "Context"`. Read them with
 `ongleet session list --json` or `ongleet session config ID --json`.
 
-Session tags surface activity and review status in the sidebar. Reorder sessions
+Session tags surface activity and review status in the sidebar. Unread notification
+badges appear on tabs and show their total on each session. Codex responses completed
+while a tab is hidden or the application is unfocused add a notification; viewing
+the tab in the focused window clears its unread count. Counts reset on app restart. Reorder sessions
 and tabs, fold projects, and choose from six appearance presets shared by the app,
 editor and diff viewer. New terminals use the selected palette; existing terminal
 cells retain their launch colors.

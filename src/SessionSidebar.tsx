@@ -1,3 +1,4 @@
+import { NotificationBadge, notificationCount } from './components/NotificationBadge';
 import { useOpeningHighlight } from './components/useOpeningHighlight';
 import { t } from './i18n';
 import { Button } from './components/Controls';
@@ -398,7 +399,10 @@ export function SessionSidebar({
                             select(session.id);
                           }}
                         >
-                          <span className="session-name">{session.name}</span>
+                          <span className="session-heading">
+                            <span className="session-name">{session.name}</span>
+                            <NotificationBadge count={notificationCount(session.tabs)} />
+                          </span>
                           <span className="session-directory">{session.baseDirectory}</span>
                           {session.tags.length > 0 && (
                             <span className="session-tags">

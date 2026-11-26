@@ -387,3 +387,33 @@ fn hook_notifications_release_mapping_lock_before_waiting_for_gui() {
     }).unwrap();
     assert_eq!(read_state(&path).unwrap().activity, Activity::Question);
 }
+
+#[test]
+fn completed_responses_ignore_interrupts_duplicate_stops_and_stale_turns() {
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    let launch = begin(&crate::system::services(), &path, false).unwrap();
+    let send = |name: &str, turn: &str| {
+        let bytes = serde_json::to_vec(&serde_json::json!({"session_id":"conversation", "hook_event_name":name, "turn_id":turn})).unwrap();
+        record(
+            &crate::system::services(),
+            &path,
+            &launch.launch,
+            bytes.as_slice(),
+        )
+        .unwrap();
+    };
+    send("UserPromptSubmit", "one");
+    send("Interrupt", "one");
+    send("Stop", "one");
+    assert_eq!(read_state(&path).unwrap().completed_turns, 0);
+    send("UserPromptSubmit", "two");
+    send("Stop", "one");
+    assert_eq!(read_state(&path).unwrap().completed_turns, 0);
+    send("Stop", "two");
+    send("Stop", "two");
+    assert_eq!(read_state(&path).unwrap().completed_turns, 1);
+    send("UserPromptSubmit", "three");
+    send("Stop", "three");
+    assert_eq!(read_state(&path).unwrap().completed_turns, 2);
+}

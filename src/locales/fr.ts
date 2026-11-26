@@ -124,6 +124,7 @@ export const fr: Record<string, string> = {
   'Settings scope': 'Portée des réglages',
   'Choose defaults for all projects or this session. Local tab overrides take priority.':
     'Choisissez des valeurs pour tous les projets ou pour cette session. Les réglages locaux des onglets restent prioritaires.',
+  '{value0} unread notifications': '{value0} notifications non lues',
   'Shared session settings': 'Réglages partagés',
   Appearance: 'Apparence',
   'Changes apply immediately and save automatically.':

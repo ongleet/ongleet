@@ -97,6 +97,7 @@ impl SessionRegistry {
         session.tabs.push(PluginTab {
             runtime_present: false,
             codex_activity: None,
+            notifications: Default::default(),
             plugin_data: Default::default(),
             kind,
             config_version,
@@ -246,6 +247,9 @@ impl SessionRegistry {
             self.terminate_session(session.id, confirmed)?;
         }
         self.sdk_attachments.remove(&id);
+        self.tab_notifications.remove(&id);
+        self.focused_tabs.remove(&id);
+        self.completed_turns.remove(&id);
         let session = self.tab_session_mut(id)?;
         let index = session.tabs.iter().position(|t| t.id == id).unwrap();
         session.tabs[index]

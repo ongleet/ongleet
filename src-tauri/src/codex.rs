@@ -25,6 +25,8 @@ struct State {
     turn: Option<String>,
     #[serde(default)]
     active_turn: bool,
+    #[serde(default)]
+    completed_turns: u64,
 }
 
 fn nonce(system: &crate::system::SystemServices) -> Result<String, String> {
@@ -270,6 +272,9 @@ fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
             state.activity = Activity::Working;
         }
         "Stop" | "Interrupt" | "SessionEnd" => {
+            if name == "Stop" && state.active_turn {
+                state.completed_turns = state.completed_turns.saturating_add(1);
+            }
             state.active_turn = false;
             state.pending_questions.clear();
             state.pending_approvals.clear();
@@ -304,6 +309,22 @@ pub fn activity_for_launch(
             .join(format!("{tab}.json")),
     )?;
     Ok((state.launch == launch).then_some(state.activity))
+}
+
+#[allow(dead_code)] // The standalone wrapper writes completions; the GUI reads them.
+pub fn completed_turns_for_launch(
+    data: &Path,
+    session: u64,
+    tab: u64,
+    launch: &str,
+) -> Result<Option<u64>, String> {
+    let state = read_state(
+        &data
+            .join("codex-sessions")
+            .join(session.to_string())
+            .join(format!("{tab}.json")),
+    )?;
+    Ok((state.launch == launch).then_some(state.completed_turns))
 }
 
 fn report_activity(system: &crate::system::SystemServices, launch: &str) {

@@ -882,3 +882,74 @@ fn codex_summary_keeps_each_open_tabs_state_and_ignores_shared_tag_writes() {
     registry.codex_activity.remove(&second);
     assert!(summary(&registry).is_none());
 }
+
+#[test]
+fn tab_notifications_are_isolated_acknowledged_on_focus_and_removed_on_close() {
+    let data = Directory::new();
+    let root = Directory::new();
+    let mut registry = SessionRegistry::open(&data.0).unwrap();
+    let project = registry.projects[0].id;
+    let session = registry
+        .create_in_project(project, "Notifications".into(), root.path())
+        .unwrap()
+        .selected_id
+        .unwrap();
+    registry.create_tab(session).unwrap();
+    registry.create_tab(session).unwrap();
+    let snapshot = registry.snapshot();
+    let tabs = &snapshot
+        .sessions
+        .iter()
+        .find(|s| s.id == session)
+        .unwrap()
+        .tabs;
+    let first = tabs[tabs.len() - 2].id;
+    let second = tabs[tabs.len() - 1].id;
+    let unread = |registry: &SessionRegistry, id| {
+        registry
+            .snapshot()
+            .sessions
+            .iter()
+            .flat_map(|s| &s.tabs)
+            .find(|t| t.id == id)
+            .unwrap()
+            .notifications
+            .values()
+            .copied()
+            .sum::<u32>()
+    };
+    registry
+        .set_tab_notification(first, "response".into(), 2)
+        .unwrap();
+    registry
+        .set_tab_notification(second, "review".into(), 1)
+        .unwrap();
+    registry
+        .set_tab_notification(first, "response".into(), 3)
+        .unwrap();
+    assert_eq!(unread(&registry, first), 3);
+    assert_eq!(unread(&registry, second), 1);
+    assert!(registry.set_tab_notification(first, "".into(), 1).is_err());
+    assert_eq!(unread(&registry, first), 3);
+    registry.set_tab_notification_focus(first, true).unwrap();
+    assert_eq!(unread(&registry, first), 0);
+    registry
+        .set_tab_notification(first, "response".into(), 1)
+        .unwrap();
+    assert_eq!(unread(&registry, first), 0);
+    registry.set_tab_notification_focus(first, false).unwrap();
+    registry
+        .set_tab_notification(first, "response".into(), 1)
+        .unwrap();
+    assert_eq!(unread(&registry, first), 1);
+    registry.close_tab(first, true).unwrap();
+    assert_eq!(unread(&registry, first), 0);
+    assert_eq!(unread(&registry, second), 1);
+    registry
+        .set_tab_notification(second, "review".into(), 0)
+        .unwrap();
+    assert_eq!(unread(&registry, second), 0);
+    assert!(registry
+        .set_tab_notification(first, "late".into(), 1)
+        .is_err());
+}

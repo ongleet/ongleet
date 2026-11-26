@@ -2,6 +2,7 @@ export type CodexActivity = 'working' | 'question' | 'approval' | 'idle' | 'stop
 import type { ProcessStatus } from '../terminal';
 export type PluginTab = {
   runtimePresent?: boolean;
+  notifications?: Record<string, number>;
   codexActivity?: CodexActivity;
   id: number;
   kind: string;

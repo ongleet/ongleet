@@ -50,6 +50,8 @@ pub struct PluginTab {
         skip_serializing_if = "std::ops::Not::not"
     )]
     pub runtime_present: bool,
+    #[serde(default, skip_deserializing)]
+    pub notifications: std::collections::BTreeMap<String, u32>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub codex_activity: Option<crate::codex::Activity>,
     #[serde(default)]
@@ -92,6 +94,9 @@ pub struct SessionRegistry {
     // Keyed by tab ID, never by navigation selection or session position.
     pub terminals: HashMap<u64, TerminalSession>,
     codex_activity: HashMap<u64, crate::codex::Activity>,
+    tab_notifications: HashMap<u64, std::collections::BTreeMap<String, u32>>,
+    focused_tabs: std::collections::HashSet<u64>,
+    completed_turns: HashMap<u64, (String, u64)>,
     pub file_watches: HashMap<u64, crate::core::fs::watch::Watch>,
     pub interactions: crate::core::interactions::Broker,
     pub sdk_attachments: HashMap<u64, String>,
@@ -135,6 +140,9 @@ impl SessionRegistry {
             next_terminal_id: 0,
             terminals: HashMap::new(),
             codex_activity: HashMap::new(),
+            tab_notifications: Default::default(),
+            focused_tabs: Default::default(),
+            completed_turns: Default::default(),
             interactions: Default::default(),
             sdk_attachments: HashMap::new(),
             file_watches: HashMap::new(),
@@ -185,6 +193,12 @@ impl SessionRegistry {
                 .map(|mut session| {
                     session.tags = session.visible_tags();
                     for tab in &mut session.tabs {
+                        tab.notifications = self
+                            .tab_notifications
+                            .get(&tab.id)
+                            .filter(|_| tab.is_open)
+                            .cloned()
+                            .unwrap_or_default();
                         tab.runtime_present = self.terminals.contains_key(&tab.id);
                         tab.codex_activity = self.codex_activity.get(&tab.id).map(|activity| {
                             if !tab.resume_on_start {
@@ -876,6 +890,34 @@ impl SessionRegistry {
 }
 
 impl SessionRegistry {
+    pub fn set_tab_notification(&mut self, id: u64, key: String, count: u32) -> Result<(), String> {
+        self.open_plugin_tab(id)?;
+        if key.is_empty() || key.len() > 80 || key.chars().any(char::is_control) {
+            return Err("Invalid notification key".into());
+        }
+        let entries = self.tab_notifications.entry(id).or_default();
+        if count == 0 || self.focused_tabs.contains(&id) {
+            entries.remove(&key);
+        } else {
+            if !entries.contains_key(&key) && entries.len() >= 16 {
+                return Err("At most 16 notification keys per tab are allowed".into());
+            }
+            entries.insert(key, count);
+        }
+        Ok(())
+    }
+
+    pub fn set_tab_notification_focus(&mut self, id: u64, focused: bool) -> Result<(), String> {
+        self.open_plugin_tab(id)?;
+        if focused {
+            self.focused_tabs.insert(id);
+            self.tab_notifications.remove(&id);
+        } else {
+            self.focused_tabs.remove(&id);
+        }
+        Ok(())
+    }
+
     pub fn update_codex_activity(
         &mut self,
         session_id: u64,
@@ -902,6 +944,22 @@ impl SessionRegistry {
         if let Some(activity) = crate::codex::activity_for_launch(data, session_id, tab_id, launch)?
         {
             self.codex_activity.insert(tab_id, activity);
+            if let Some(count) =
+                crate::codex::completed_turns_for_launch(data, session_id, tab_id, launch)?
+            {
+                let previous = self
+                    .completed_turns
+                    .insert(tab_id, (launch.to_string(), count));
+                let old = previous
+                    .filter(|(token, _)| token == launch)
+                    .map(|(_, count)| count)
+                    .unwrap_or(0);
+                if count > old && !self.focused_tabs.contains(&tab_id) {
+                    let notifications = self.tab_notifications.entry(tab_id).or_default();
+                    let unread = notifications.entry("agent-response".into()).or_default();
+                    *unread = unread.saturating_add((count - old).min(u32::MAX as u64) as u32);
+                }
+            }
         }
         Ok(())
     }
@@ -938,6 +996,9 @@ impl Default for SessionRegistry {
             next_tab_id: Default::default(),
             terminals: Default::default(),
             codex_activity: Default::default(),
+            tab_notifications: Default::default(),
+            focused_tabs: Default::default(),
+            completed_turns: Default::default(),
             file_watches: Default::default(),
             interactions: Default::default(),
             sdk_attachments: Default::default(),
