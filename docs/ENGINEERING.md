@@ -327,6 +327,13 @@ tags of that name. Counted indicators show questions/approvals in orange, work
 (including tool calls) in blue, idle in green and stopped in gray; hover details
 list member tabs. Empty groups and summaries without participating tabs are hidden.
 
+The wrapper follows the primary Codex conversation. `SessionStart` with
+`source: "fork"` or `"compact"` cannot replace its saved ID; hooks from other conversation IDs
+cannot change activity, pending waits or completion counts. This isolates `/btw`
+and `/side` forks, which inherit hooks without being subagents. A startup, resume
+or clear `SessionStart` may switch the primary conversation (for example `/new`),
+clearing the previous turn and waits. Same-conversation starts preserve them.
+
 ## Tab notifications
 
 Plugins own keyed unread counts through `sdk.tab.setNotification(key, count = 1)`

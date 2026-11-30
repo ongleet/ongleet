@@ -18,6 +18,7 @@ with tempfile.TemporaryDirectory(prefix="codex-wrapper-'quoted-") as temp:
     fake = root / "codex"
     fake.write_text('''#!/usr/bin/python3
 import json, os, subprocess, sys, tomllib
+from pathlib import Path
 args = sys.argv[1:]
 settings = {}
 for index, arg in enumerate(args):
@@ -36,6 +37,26 @@ if mode:
 event = {"session_id": os.environ["TEST_CONVERSATION"], "hook_event_name": "SessionStart"}
 if mode != "missing" and not (mode == "missing-first" and attempt == 0):
     subprocess.run(command, shell=True, input=json.dumps(event), text=True, check=True)
+    if not mode:
+        mapping = Path(os.environ["ONGLEET_CODEX_DATA"]) / "codex-sessions" / os.environ["ONGLEET_SESSION_ID"] / (os.environ["ONGLEET_TAB_ID"] + ".json")
+        def emit(name, session, **fields):
+            payload = dict(session_id=session, hook_event_name=name, **fields)
+            cmd = settings["hooks"][name][0]["hooks"][0]["command"]
+            subprocess.run(cmd, shell=True, input=json.dumps(payload), text=True, check=True)
+        main = event["session_id"]
+        emit("UserPromptSubmit", main, turn_id="main-turn")
+        emit("PermissionRequest", main, turn_id="main-turn", tool_name="Bash")
+        waiting = mapping.read_bytes()
+        assert json.loads(waiting)["activity"] == "approval"
+        for name, fields in [("SessionStart", {"source":"fork"}),
+                             ("UserPromptSubmit", {"turn_id":"side-turn"}),
+                             ("Stop", {"turn_id":"side-turn"}),
+                             ("Interrupt", {"turn_id":"side-turn"}),
+                             ("SessionEnd", {})]:
+            emit(name, "side-conversation", **fields)
+            assert mapping.read_bytes() == waiting, name
+        emit("Stop", main, turn_id="main-turn")
+        assert json.loads(mapping.read_bytes())["completed_turns"] == 1
 if mode and attempt == 1:
     os.kill(os.getpid(), 9)
 if mode and attempt == 2:

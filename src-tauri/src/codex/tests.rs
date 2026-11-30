@@ -417,3 +417,92 @@ fn completed_responses_ignore_interrupts_duplicate_stops_and_stale_turns() {
     send("Stop", "three");
     assert_eq!(read_state(&path).unwrap().completed_turns, 2);
 }
+
+#[test]
+fn side_conversation_hooks_preserve_primary_activity_resume_and_notifications() {
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    let launch = begin(&crate::system::services(), &path, false).unwrap();
+    let notifications = std::cell::Cell::new(0);
+    let send = |session: &str, name: &str, turn: Option<&str>, source: Option<&str>| {
+        let input = serde_json::to_vec(&serde_json::json!({
+            "session_id": session, "hook_event_name": name, "turn_id": turn,
+            "source": source, "tool_name": "request_user_input", "tool_use_id": "question"
+        }))
+        .unwrap();
+        record_with(
+            &crate::system::services(),
+            &path,
+            &launch.launch,
+            input.as_slice(),
+            |_| notifications.set(notifications.get() + 1),
+        )
+        .unwrap();
+    };
+    send("main", "SessionStart", None, Some("startup"));
+    send("main", "UserPromptSubmit", Some("main-turn"), None);
+    send("main", "PreToolUse", Some("main-turn"), None);
+    let waiting = fs::read(&path).unwrap();
+    let count = notifications.get();
+    for name in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PermissionRequest",
+        "PostToolUse",
+        "Stop",
+        "Interrupt",
+        "SessionEnd",
+    ] {
+        // Include missing turn IDs: SessionEnd has none in the real schema.
+        for turn in [None, Some("side-turn"), Some("main-turn")] {
+            send("side", name, turn, Some("fork"));
+            assert_eq!(fs::read(&path).unwrap(), waiting, "side {name}");
+        }
+    }
+    assert_eq!(notifications.get(), count);
+    send("side", "SessionStart", None, Some("compact"));
+    assert_eq!(fs::read(&path).unwrap(), waiting);
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Question);
+    send("main", "SessionStart", None, Some("compact"));
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Question);
+    send("main", "PostToolUse", Some("main-turn"), None);
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Working);
+    send("main", "Stop", Some("main-turn"), None);
+    send("side", "SessionEnd", None, None);
+    let saved = read_state(&path).unwrap();
+    assert_eq!(saved.activity, Activity::Idle);
+    assert_eq!(saved.completed_turns, 1);
+    assert_eq!(
+        begin(&crate::system::services(), &path, false)
+            .unwrap()
+            .conversation
+            .as_deref(),
+        Some("main")
+    );
+}
+
+#[test]
+fn explicit_conversation_switch_resets_waits_and_accepts_reused_turn_ids() {
+    let mut state = State::default();
+    apply_event(&mut state, &hook("UserPromptSubmit", "turn", "", "")).unwrap();
+    apply_event(
+        &mut state,
+        &hook("PreToolUse", "turn", "request_user_input", "question"),
+    )
+    .unwrap();
+    let mut start = hook("SessionStart", "", "", "");
+    start.session_id = "new-conversation".into();
+    start.turn_id = None;
+    start.source = Some("clear".into());
+    apply_event(&mut state, &start).unwrap();
+    assert_eq!(state.activity, Activity::Idle);
+    assert!(!apply_event(&mut state, &hook("SessionEnd", "turn", "", "")).unwrap());
+    let mut prompt = hook("UserPromptSubmit", "turn", "", "");
+    prompt.session_id = start.session_id.clone();
+    apply_event(&mut state, &prompt).unwrap();
+    assert_eq!(state.activity, Activity::Working);
+    prompt.hook_event_name = "Stop".into();
+    apply_event(&mut state, &prompt).unwrap();
+    assert_eq!(state.completed_turns, 1);
+}

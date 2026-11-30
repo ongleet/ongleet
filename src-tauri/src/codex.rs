@@ -200,6 +200,7 @@ struct HookEvent {
     turn_id: Option<String>,
     tool_name: Option<String>,
     tool_use_id: Option<String>,
+    source: Option<String>,
 }
 
 fn tool_wait_key(event: &HookEvent) -> Option<String> {
@@ -225,6 +226,28 @@ fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
             | "SessionEnd"
     ) {
         return Err("Unsupported Codex hook event".into());
+    }
+    // Side conversations inherit our hooks but are separate forked sessions,
+    // not subagents. Never let them replace the primary conversation or turn.
+    if name == "SessionStart" {
+        if matches!(event.source.as_deref(), Some("fork" | "compact"))
+            && state.conversation.as_deref() != Some(event.session_id.as_str())
+        {
+            return Ok(false);
+        }
+        if state.conversation.as_deref() != Some(event.session_id.as_str()) {
+            state.turn = None;
+            state.active_turn = false;
+            state.pending_questions.clear();
+            state.pending_approvals.clear();
+            state.activity = Activity::Idle;
+        }
+    } else if state
+        .conversation
+        .as_ref()
+        .is_some_and(|id| id != &event.session_id)
+    {
+        return Ok(false);
     }
     if matches!(name, "PreToolUse" | "PostToolUse" | "PermissionRequest") && !state.active_turn {
         return Ok(false);
