@@ -16,7 +16,8 @@ export async function sendPtyText(
   if (enter) {
     // PTY acknowledgement precedes TUI consumption. Leave room for large
     // multiline input to be processed and its paste suppression to expire.
-    if (bytes.length) await new Promise((resolve) => setTimeout(resolve, 500));
+    // A separate sendText('', true) can submit a preceding text-only write.
+    await new Promise((resolve) => setTimeout(resolve, 500));
     await write([13]);
   }
 }

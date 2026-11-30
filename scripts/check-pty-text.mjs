@@ -63,13 +63,16 @@ try {
     false,
   );
   assert.deepEqual(raw, [[104, 101, 108, 108, 111, 10]]);
-  await sendPtyText(
+  const emptySubmission = sendPtyText(
     async (bytes) => {
       raw.push(bytes);
     },
     '',
     true,
   );
+  assert.equal(raw.length, 1, 'Split Enter must wait for the preceding text paste');
+  mock.timers.tick(500);
+  await emptySubmission;
   assert.deepEqual(raw[1], [13], 'Empty submission sends exactly one Enter');
   let attempts = 0;
   await assert.rejects(

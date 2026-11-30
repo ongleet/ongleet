@@ -206,9 +206,9 @@ impl TerminalSession {
                             }
                             // Agent TUIs detect rapid input as paste. Let that
                             // window expire before sending the submission key.
-                            if !request.bytes.is_empty() {
-                                std::thread::sleep(Duration::from_millis(500));
-                            }
+                            // Enter may arrive in a separate CLI request after
+                            // the text. Empty submissions need the same pause.
+                            std::thread::sleep(Duration::from_millis(500));
                             submit = false;
                             bytes = b"\r";
                         }
