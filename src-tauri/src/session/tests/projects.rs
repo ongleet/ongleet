@@ -953,3 +953,29 @@ fn tab_notifications_are_isolated_acknowledged_on_focus_and_removed_on_close() {
         .set_tab_notification(first, "late".into(), 1)
         .is_err());
 }
+
+#[test]
+fn automated_input_waits_for_codex_startup_but_raw_shells_remain_available() {
+    use crate::codex::Activity;
+    let directory = Directory::new();
+    let mut registry = SessionRegistry::open(&directory.0).unwrap();
+    registry
+        .create("Input gate".into(), directory.path())
+        .unwrap();
+    let tab = registry.sessions[0].tabs[0].id;
+    registry.sessions[0].tabs[0].config["executable"] = serde_json::json!("bash");
+    assert!(registry.ensure_agent_input_ready(tab).is_ok());
+    registry.sessions[0].tabs[0].config["executable"] = serde_json::json!("/usr/bin/ong-codex");
+    assert!(registry
+        .ensure_agent_input_ready(tab)
+        .unwrap_err()
+        .contains("No input was written"));
+    registry.codex_activity.insert(tab, Activity::Starting);
+    assert!(registry.ensure_agent_input_ready(tab).is_err());
+    registry.codex_activity.insert(tab, Activity::Stopped);
+    assert!(registry.ensure_agent_input_ready(tab).is_err());
+    registry.codex_activity.insert(tab, Activity::Idle);
+    assert!(registry.ensure_agent_input_ready(tab).is_ok());
+    registry.codex_activity.insert(tab, Activity::Working);
+    assert!(registry.ensure_agent_input_ready(tab).is_ok());
+}

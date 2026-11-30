@@ -310,3 +310,17 @@ assert.equal(noOpRenders, 0, 'Unchanged activity must not rerender all discussio
 noOp.activity('idle');
 assert.equal(noOpRenders, 1);
 stopNoOp();
+
+const startup = fixture();
+startup.add('Wait for directory trust');
+startup.activity('starting');
+await tick();
+assert.equal(startup.calls.length, 0, 'Startup setup must not consume a queued prompt');
+assert.equal(startup.state().items.length, 1);
+assert.equal(startup.state().paused, undefined, 'Readiness should resume delivery automatically');
+startup.activity('idle');
+await tick();
+assert.equal(startup.calls.length, 1);
+assert.equal(startup.calls[0].text, 'Wait for directory trust');
+startup.calls[0].resolve();
+await tick();

@@ -5,6 +5,7 @@ import type { QueueMessage } from './agent-queue';
 import { agentQueues } from './agent-queue-service';
 
 const activityLabels = {
+  starting: 'Agent awaiting startup setup',
   working: 'Agent working',
   question: 'Agent awaiting your reply',
   approval: 'Agent awaiting approval',

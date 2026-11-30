@@ -9,15 +9,19 @@ export class TerminalOsc {
   private consume: (bytes: number[]) => void;
   private colors: () => { foreground: string; background: string };
   private reply: (text: string) => void;
+  private codexLaunch?: string;
+  private codexReady?: (launch: string) => void;
 
   constructor(
     consume: (bytes: number[]) => void,
     colors: () => { foreground: string; background: string },
     reply: (text: string) => void,
+    codexReady?: (launch: string) => void,
   ) {
     this.consume = consume;
     this.colors = colors;
     this.reply = reply;
+    this.codexReady = codexReady;
   }
 
   write(bytes: number[]) {
@@ -58,6 +62,15 @@ export class TerminalOsc {
                 this.pending = [];
               } else release();
             } else if (/^(666;vte\.shell\.[\x20-\x7e]*|7501;[\x20-\x7e]*)$/.test(payload)) {
+              const starting = /^7501;state=starting:app=ongleet:launch=([a-f0-9]{32})$/.exec(
+                payload,
+              );
+              if (starting) this.codexLaunch = starting[1];
+              else if (payload === '7501;state=idle:app=codex' && this.codexLaunch) {
+                const launch = this.codexLaunch;
+                this.codexLaunch = undefined;
+                this.codexReady?.(launch);
+              }
               this.pending = [];
             } else release();
           }

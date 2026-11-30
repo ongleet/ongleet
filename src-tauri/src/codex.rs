@@ -130,6 +130,7 @@ fn begin(
         let state = State {
             launch: nonce(system)?,
             conversation: if fresh { None } else { old.conversation },
+            activity: Activity::Starting,
             ..State::default()
         };
         write_state(system, path, &state)?;
@@ -184,6 +185,7 @@ fn record_with(
 #[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub enum Activity {
+    Starting,
     Working,
     Question,
     Approval,
@@ -201,6 +203,33 @@ struct HookEvent {
     tool_name: Option<String>,
     tool_use_id: Option<String>,
     source: Option<String>,
+}
+
+// A launch marker in the PTY stream associates the first Codex idle status
+// after protected startup screens with this exact wrapper launch.
+#[allow(dead_code)]
+pub fn mark_input_ready(
+    system: &crate::system::SystemServices,
+    data: &Path,
+    session: u64,
+    tab: u64,
+    launch: &str,
+) -> Result<(), String> {
+    if launch.len() != 32 || !launch.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("Invalid Codex launch token".into());
+    }
+    let path = data
+        .join("codex-sessions")
+        .join(session.to_string())
+        .join(format!("{tab}.json"));
+    locked_for(system, &path, std::time::Duration::from_millis(500), || {
+        let mut state = read_state(&path)?;
+        if state.launch == launch && state.activity == Activity::Starting {
+            state.activity = Activity::Idle;
+            write_state(system, &path, &state)?;
+        }
+        Ok(())
+    })
 }
 
 fn tool_wait_key(event: &HookEvent) -> Option<String> {
@@ -564,6 +593,15 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
                 eprintln!("Resuming Codex conversation {id}. If unavailable, use --fresh to start a new conversation.");
             }
             report_activity(system, &state.launch);
+            // Supervisor restarts share a PTY, but must acquire readiness anew.
+            // Keep redirected wrapper output free of terminal control bytes.
+            if std::io::IsTerminal::is_terminal(&std::io::stdout()) {
+                print!(
+                    "\x1b]7501;state=starting:app=ongleet:launch={}\x1b\\",
+                    state.launch
+                );
+                std::io::stdout().flush().map_err(|e| e.to_string())?;
+            }
             let started = std::time::Instant::now();
             let status = system
                 .processes

@@ -386,17 +386,21 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         return native<Attachment | null>('sdk_pty_connect', { id, attachment, ...options, output });
       },
       acknowledge: (runtimeId: number, seq: number) => pty<void>('acknowledge', { runtimeId, seq }),
-      sendText: (
+      codexReady: (runtimeId: number, launch: string) =>
+        pty<void>('codexReady', { runtimeId, launch }),
+      sendText: async (
         runtimeId: number,
         text: string,
         options: { enter?: boolean; bracketedPaste?: boolean } = {},
-      ) =>
-        sendPtyText(
+      ) => {
+        await pty<void>('checkAgentInput', { runtimeId });
+        return sendPtyText(
           (bytes) => pty<void>('input', { runtimeId, bytes }),
           text,
           options.enter,
           options.bracketedPaste,
-        ),
+        );
+      },
       input: (runtimeId: number, bytes: number[]) => pty<void>('input', { runtimeId, bytes }),
       resize: (runtimeId: number, cols: number, rows: number) =>
         pty<void>('resize', { runtimeId, cols, rows }),

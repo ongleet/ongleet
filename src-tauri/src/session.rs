@@ -665,6 +665,7 @@ fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
     use crate::codex::Activity;
     let indicators: Vec<_> = [
         (Activity::Question, "Question", "#f59e0b"),
+        (Activity::Starting, "Starting", "#f59e0b"),
         (Activity::Approval, "Awaiting approval", "#f59e0b"),
         (Activity::Working, "Working", "#60a5fa"),
         (Activity::Idle, "Idle", "#22c55e"),
@@ -916,6 +917,43 @@ impl SessionRegistry {
             self.focused_tabs.remove(&id);
         }
         Ok(())
+    }
+
+    pub fn is_codex_tab(&self, tab_id: u64) -> Result<bool, String> {
+        let tab = self.runtime_tab(tab_id)?;
+        let wrapper = tab
+            .config
+            .get("executable")
+            .and_then(|value| value.as_str())
+            .and_then(|value| std::path::Path::new(value).file_name())
+            .is_some_and(|name| name == "ong-codex" || name == "ong-codex.exe");
+        Ok(wrapper || self.codex_activity.contains_key(&tab_id))
+    }
+
+    pub fn ensure_agent_input_ready(&self, tab_id: u64) -> Result<(), String> {
+        if matches!(
+            self.codex_activity.get(&tab_id),
+            Some(crate::codex::Activity::Starting | crate::codex::Activity::Stopped)
+        ) || (self.is_codex_tab(tab_id)? && !self.codex_activity.contains_key(&tab_id))
+        {
+            return Err("Codex input is unavailable. Wait for startup and complete directory trust or other setup prompts in this tab, then retry. No input was written.".into());
+        }
+        Ok(())
+    }
+
+    pub fn codex_input_ready(&mut self, tab_id: u64, launch: &str) -> Result<(), String> {
+        let session_id = self
+            .sessions
+            .iter()
+            .find(|session| session.tabs.iter().any(|tab| tab.id == tab_id))
+            .ok_or("Session is unavailable")?
+            .id;
+        let data = self
+            .data_directory
+            .as_ref()
+            .ok_or("Application data is unavailable")?;
+        crate::codex::mark_input_ready(&self.system, data, session_id, tab_id, launch)?;
+        self.update_codex_activity(session_id, tab_id, launch)
     }
 
     pub fn update_codex_activity(

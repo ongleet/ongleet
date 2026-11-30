@@ -107,4 +107,4 @@ export type FileSearch = {
   skipped: number;
 };
 
-export type AgentActivity = 'working' | 'question' | 'approval' | 'idle' | 'stopped';
+export type AgentActivity = 'starting' | 'working' | 'question' | 'approval' | 'idle' | 'stopped';

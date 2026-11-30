@@ -54,6 +54,8 @@ export const fr: Record<string, string> = {
   'Agent working': 'L’agent travaille',
   'Agent awaiting your reply': 'L’agent attend votre réponse',
   'Agent awaiting approval': 'L’agent attend une autorisation',
+  'Agent awaiting startup setup': 'L’agent attend la validation du démarrage',
+  Starting: 'Démarrage',
   'Agent idle': 'L’agent est au repos',
   'Agent stopped': 'L’agent est arrêté',
   'Agent activity unavailable': 'Activité de l’agent non disponible',

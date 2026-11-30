@@ -6,6 +6,32 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-11-30, `scripts/check-codex-startup.py` passed in private
+Xvfb/WebKitGTK with Codex 0.167.0 and an initially untrusted Git repository.
+CLI and SDK injections were rejected before writing at the directory trust
+screen. Manual consent enabled input through OSC readiness before any prompt
+hook. Separate CLI text and empty Enter commands submitted the complete
+multiline Unicode fixture (over 6 KiB). A temporary `UserPromptSubmit` hook
+recorded the input and blocked model requests; model responses were not tested.
+The temporary credential copy was removed. Artifacts:
+`/tmp/ongleet-codex-startup-0wxgx0p1/report.json`.
+
+The fixture-based `scripts/check-codex-activity.py` also passed startup gating,
+two-tab waits, counters, supervisor restart, stale hooks, reload and close with
+zero fixture survivors (`/tmp/ong-codex-activity-6vks4wdu/report.json`).
+Rust tests passed with the existing archive fixture failure excluded
+(`duplicate column name: description`); two credential tests remain ignored.
+These runs do not certify other Codex versions or physical Wayland input.
+
+Reproduce the live startup check using a native-validation build on a private
+display, with file-based Codex authentication:
+
+```bash
+mise exec -- xvfb-run -a python3 scripts/check-codex-startup.py \
+  --application "$PWD/src-tauri/target/debug/ongleet-gui" \
+  --cli "$PWD/src-tauri/target/debug/ongleet"
+```
+
 Observed host: Ubuntu 26.04.1, GTK 3.24.52, WebKitGTK 2.52.6 and ghostty-web 0.4.0.
 Interactive Wayland Codex version: 0.163.0. X11 evidence uses XWayland, not a
 separate Xorg session. Results below describe individual runs, not current coverage

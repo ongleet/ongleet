@@ -92,3 +92,34 @@ try {
 console.log(
   'PASS: real Ghostty integration retains titles/screen bytes and unknown warnings while known OSC warnings disappear',
 );
+
+// A startup marker must precede Codex's first idle status. Ignore unrelated
+// applications and strings, coalesce repeats, and reacquire after restart.
+const firstLaunch = 'a'.repeat(32),
+  secondLaunch = 'b'.repeat(32);
+const readiness =
+  '\x1b]7501;state=idle:app=codex\x07' +
+  `\x1b]7501;state=starting:app=ongleet:launch=${firstLaunch}\x1b\\` +
+  '\x1b]7501;state=blocked:app=codex:kind=auth\x07' +
+  '\x1b]7501;state=idle:app=other\x07' +
+  '\x1bP\x1b]7501;state=idle:app=codex\x07\x1b\\' +
+  '\x1b]7501;state=idle:app=codex\x07'.repeat(2) +
+  `\x1b]7501;state=starting:app=ongleet:launch=${secondLaunch}\x07` +
+  '\x1b]7501;state=idle:app=codex\x1b\\';
+for (let split = 0; split <= encode(readiness).length; split++) {
+  const ready = [];
+  const osc = new TerminalOsc(
+    () => {},
+    () => colors,
+    () => {},
+    (launch) => ready.push(launch),
+  );
+  const wire = encode(readiness);
+  osc.write(wire.slice(0, split));
+  assert(ready.length <= 2);
+  osc.write(wire.slice(split));
+  assert.deepEqual(ready, [firstLaunch, secondLaunch], `launch readiness at split ${split}`);
+}
+console.log(
+  'PASS: launch-scoped Codex readiness, protected startup, duplicate statuses and restarts',
+);

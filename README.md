@@ -181,6 +181,12 @@ Install Codex, Git and GitHub tooling separately when you need them. Ongleet doe
 not change your shell or Codex configuration. The bundled `ong-codex` helper adds
 conversation tracking and restart/resume behavior for Codex sessions.
 
+Complete Codex's first-use directory trust and other startup screens manually.
+Until Codex reports that its prompt is ready, queued agent messages wait and
+`tab input` / `send-text` reject writes without sending input. Retry rejected CLI
+writes after setup. To submit previously injected text, use
+`ongleet tab input ID --text '' --enter`; Enter is separated from paste processing.
+
 To build and install a local Ubuntu package:
 
 ```bash

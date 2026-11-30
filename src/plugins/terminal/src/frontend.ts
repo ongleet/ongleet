@@ -148,10 +148,21 @@ export class TerminalFrontend {
       (bytes) => consumeOutput(term, bytes),
       (title) => this.sdk.tab.setTitle(title),
     );
+    let readyLaunch: string | undefined;
+    const reportCodexReady = () => {
+      if (!readyLaunch || this.replaying || this.id === undefined) return;
+      const launch = readyLaunch;
+      readyLaunch = undefined;
+      void this.sdk.pty.codexReady(this.id, launch).catch(this.error);
+    };
     const terminalOsc = new TerminalOsc(
       (bytes) => terminalLinks.write(bytes),
       () => this.sdk.theme.getSnapshot().terminal.terminal,
       (text) => this.send(text),
+      (launch) => {
+        readyLaunch = launch;
+        reportCodexReady();
+      },
     );
     this.subscriptions.push(
       attachTerminalMouse(
@@ -326,6 +337,7 @@ export class TerminalFrontend {
           await this.sdk.pty.acknowledge(id, event.seq);
         } else if (event.type === 'ready') {
           this.replaying = false;
+          reportCodexReady();
           this.history?.changed();
           fitVisible();
           await this.sdk.pty.acknowledge(id, event.seq);

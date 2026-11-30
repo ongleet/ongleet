@@ -506,3 +506,30 @@ fn explicit_conversation_switch_resets_waits_and_accepts_reused_turn_ids() {
     apply_event(&mut state, &prompt).unwrap();
     assert_eq!(state.completed_turns, 1);
 }
+
+#[test]
+fn input_readiness_is_launch_scoped_and_cannot_clear_active_work() {
+    let fixture = Fixture::new();
+    let directory = fixture.0.join("codex-sessions/1");
+    fs::create_dir_all(&directory).unwrap();
+    let path = directory.join("2.json");
+    let system = crate::system::services();
+    let old = begin(&system, &path, false).unwrap();
+    let current = begin(&system, &path, false).unwrap();
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Starting);
+    mark_input_ready(&system, &fixture.0, 1, 2, &old.launch).unwrap();
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Starting);
+    mark_input_ready(&system, &fixture.0, 1, 2, &current.launch).unwrap();
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Idle);
+    record(
+        &system,
+        &path,
+        &current.launch,
+        br#"{"session_id":"main","hook_event_name":"UserPromptSubmit","turn_id":"turn"}"#
+            .as_slice(),
+    )
+    .unwrap();
+    mark_input_ready(&system, &fixture.0, 1, 2, &current.launch).unwrap();
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Working);
+    assert_eq!(read_state(&path).unwrap().completed_turns, 0);
+}

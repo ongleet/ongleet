@@ -45,13 +45,16 @@ def emit(event):
     if result.returncode: raise RuntimeError(result.stderr)
 events = root / ('events-'+tab+'.json')
 cursor = len(json.loads(events.read_text())) if events.exists() else 0
-emit({'hook_event_name':'SessionStart'})
+# Startup consent is still pending; no lifecycle hook has fired yet.
 (root / ('started-'+tab+'.json')).write_text(json.dumps({'pid':os.getpid(), 'launch':os.environ['ONGLEET_CODEX_LAUNCH']}))
 while True:
     entries = json.loads(events.read_text()) if events.exists() else []
     for event in entries[cursor:]:
         if event['hook_event_name'] == 'Exit': sys.exit(0)
-        emit(event)
+        if event['hook_event_name'] == 'Ready':
+            print(chr(27) + ']7501;state=idle:app=codex' + chr(27) + chr(92), end='', flush=True)
+        else:
+            emit(event)
         cursor += 1
     time.sleep(.03)
 ''')
@@ -123,8 +126,18 @@ with (directory / 'driver.log').open('w') as log:
         snapshot = cli('session', 'config', session)
         first = snapshot['selectedTabId']
         native.wait_for(lambda: (directory / f'started-{first}.json').exists(), 'first wrapper')
+        activity(first, 'starting')
+        refused = subprocess.run([args.cli, '--json', 'tab', 'input', str(first), '--text', 'must not reach setup', '--enter'], env=env, capture_output=True, text=True, timeout=10)
+        assert refused.returncode != 0 and 'No input was written' in (refused.stdout + refused.stderr), refused.stdout + refused.stderr
+        try:
+            cli('tab', 'invoke', first, 'send-text', '--args', json.dumps({'text':'must not reach setup','enter':True}))
+            raise AssertionError('SDK send-text bypassed startup gate')
+        except subprocess.CalledProcessError as error:
+            assert 'No input was written' in (error.stdout + error.stderr), error.stdout + error.stderr
+        send(first, 'Ready')
         activity(first, 'idle')
         badge('Idle')
+        mark('CLI and SDK reject startup input; first Codex idle status enables delivery without a prompt hook')
         cli('session', 'tag-add', session, '--name', 'Backend', '--dot', '#112233')
         plugins.sdk(client, first, 'session', 'addTag', {'name':'SDK tag','background':'#ffffff','dot':'#445566','priority':200})
         native.wait_for(lambda: client.js("return document.querySelector('.session-tags')?.innerText.includes('SDK tag')"), 'SDK tag refresh')
@@ -135,8 +148,10 @@ with (directory / 'driver.log').open('w') as log:
         assert len([tag for tag in plugins.sdk(client, first, 'session', 'listTags') if tag['name'] == 'SDK tag']) == 1
         plugins.sdk(client, first, 'session', 'removeTag', 'SDK tag')
         created = cli('tab', 'create', '--session', session, '--action', 'codex')
-        second = next(s for s in created['sessions'] if s['id'] == session)['selectedTabId']
+        second = next(t['id'] for s in created['sessions'] if s['id'] == session for t in s['tabs'] if t['id'] != first)
         native.wait_for(lambda: (directory / f'started-{second}.json').exists(), 'second wrapper')
+        activity(second, 'starting')
+        send(second, 'Ready')
         activity(second, 'idle')
         send(first, 'UserPromptSubmit')
         activity(first, 'working')
@@ -170,6 +185,8 @@ with (directory / 'driver.log').open('w') as log:
         before = json.loads((directory / f'started-{first}.json').read_text())
         send(first, 'Exit')
         native.wait_for(lambda: json.loads((directory / f'started-{first}.json').read_text())['launch'] != before['launch'], 'automatic wrapper restart')
+        activity(first, 'starting')
+        send(first, 'Ready')
         activity(first, 'idle')
         send(first, 'UserPromptSubmit')
         activity(first, 'working')

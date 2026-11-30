@@ -334,6 +334,26 @@ and `/side` forks, which inherit hooks without being subagents. A startup, resum
 or clear `SessionStart` may switch the primary conversation (for example `/new`),
 clearing the previous turn and waits. Same-conversation starts preserve them.
 
+Each wrapper launch starts in `starting` and emits an OSC 7501 marker containing
+its launch token. The existing OSC adapter associates Codex's first
+`state=idle:app=codex` with that marker and reports readiness through the scoped
+PTY SDK. Historical output is acknowledged only after replay finishes; stale
+launch tokens cannot enable a newer launch or clear an active turn. Hooks remain
+authoritative for subsequent activity and completed-response counts.
+
+`tab input` and SDK `send-text` reject writes while Codex is starting, before
+writing any bytes. Manual terminal keys still reach setup/trust screens. Queued
+agent messages wait for idle and then deliver automatically; rejected CLI writes
+require an explicit retry after setup. No trust configuration is changed.
+CLI prompt text for Codex uses the frontend's negotiated bracketed-paste path;
+control-key sequences retain raw delivery. Shell tabs retain raw CLI text input.
+Codex versions without the idle status remain gated until a manual first prompt
+fires their lifecycle hooks. Generic shell input is unaffected.
+
+Both native `tab input --enter` and SDK submissions delay Enter 500 ms, including
+empty-text submissions following a separate text write. Ordinary terminal key
+input has no added delay. Acknowledgement still certifies only the PTY write.
+
 ## Tab notifications
 
 Plugins own keyed unread counts through `sdk.tab.setNotification(key, count = 1)`

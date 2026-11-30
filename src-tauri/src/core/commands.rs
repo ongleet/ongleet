@@ -699,6 +699,15 @@ pub async fn sdk_request(
 #[derive(Deserialize)]
 #[serde(tag = "operation", rename_all = "camelCase", deny_unknown_fields)]
 pub enum PtyRequest {
+    CheckAgentInput {
+        #[serde(rename = "runtimeId")]
+        runtime_id: u64,
+    },
+    CodexReady {
+        #[serde(rename = "runtimeId")]
+        runtime_id: u64,
+        launch: String,
+    },
     Connect {
         cols: u16,
         rows: u16,
@@ -788,6 +797,8 @@ async fn pty_operation(
         guard.runtime_tab(id)?;
         let runtime_id = match &request {
             PtyRequest::Acknowledge { runtime_id, .. }
+            | PtyRequest::CheckAgentInput { runtime_id }
+            | PtyRequest::CodexReady { runtime_id, .. }
             | PtyRequest::Input { runtime_id, .. }
             | PtyRequest::Resize { runtime_id, .. }
             | PtyRequest::Status { runtime_id }
@@ -809,6 +820,15 @@ async fn pty_operation(
             None
         };
         let json = match request {
+            PtyRequest::CheckAgentInput { .. } => {
+                guard.ensure_agent_input_ready(id)?;
+                Ok(serde_json::Value::Null)
+            }
+            PtyRequest::CodexReady { launch, .. } => {
+                guard.codex_input_ready(id, &launch)?;
+                let _ = app.emit("session-changed", ());
+                Ok(serde_json::Value::Null)
+            }
             PtyRequest::Connect {
                 cols,
                 rows,

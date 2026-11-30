@@ -437,6 +437,30 @@ pub fn handle(
             serde_json::to_value(updated).map_err(|e| failed(e.to_string()))?
         }
         Command::TabInput { id, text, enter } => {
+            registry
+                .ensure_agent_input_ready(id)
+                .map_err(|message| RpcError::new("unavailable", message))?;
+            let control_keys = text
+                .bytes()
+                .any(|byte| (byte < 32 && !matches!(byte, b'\n' | b'\r' | b'\t')) || byte == 127);
+            if registry.is_codex_tab(id).map_err(failed)? && !control_keys {
+                // Codex must receive a negotiated bracketed paste, rather than
+                // interpreting a large prompt as thousands of individual keys.
+                drop(registry);
+                crate::core::interactions::execute(
+                    app,
+                    shared,
+                    None,
+                    id,
+                    "send-text",
+                    json!({"text": text, "enter": enter}),
+                )
+                .map_err(|message| {
+                    let error = crate::core::commands::SdkError::from(message);
+                    RpcError::new(error.code, error.message)
+                })?;
+                return Ok((Some(json!({"id": id})), Effect::None));
+            }
             let bytes = text.into_bytes();
             if bytes.len() + usize::from(enter) > 8192 {
                 return Err(RpcError::new(
