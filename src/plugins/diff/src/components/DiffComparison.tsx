@@ -1,4 +1,4 @@
-import { useLayoutEffect, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { Input } from '../../../../components/Controls';
 import { t } from '../../../../i18n';
 import { FileTree } from './FileTree';
@@ -29,6 +29,7 @@ export function DiffComparison({
     discussionIndex,
     discussion,
   } = controller;
+  const tree = useRef<HTMLElement>(null);
   const [commentTarget, setCommentTarget] = useState<string>();
   useLayoutEffect(() => {
     if (!commentTarget) return;
@@ -59,12 +60,14 @@ export function DiffComparison({
           {t('Filter filenames')}
           <Input value={filter} onChange={(e) => setFilter(e.target.value)} />
         </label>
-        <nav className="file-tree" aria-label={t('Changed files')}>
+        <nav ref={tree} className="file-tree" aria-label={t('Changed files')}>
           <FileTree
             files={comparison.files.filter((f) =>
               `${f.oldPath}\n${f.path}`.toLowerCase().includes(filter.toLowerCase()),
             )}
             selection={selection}
+            tree={tree}
+            viewer={viewer}
             visible={visible}
             onSelect={select}
             labels={labels}

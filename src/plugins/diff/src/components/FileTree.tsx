@@ -1,7 +1,7 @@
 import { t } from '../../../../i18n';
 import type { Thread } from '../comments';
 import type { DiscussionIndex } from '../discussion-index';
-import { useMemo, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useSyncExternalStore, type RefObject } from 'react';
 import { Button, Disclosure, DisclosureTrigger } from '../../../../components/Controls';
 import { FileIcon } from '../../../../components/FileIcon';
 import { FolderIcon } from '../../../../components/FolderIcon';
@@ -14,6 +14,8 @@ import { useDiffRenderDiagnostic } from '../render-diagnostics';
 export function FileTree({
   files,
   selection,
+  tree,
+  viewer,
   visible,
   onSelect,
   labels,
@@ -22,6 +24,8 @@ export function FileTree({
 }: {
   files: FileChange[];
   selection: DiffSelection;
+  tree: RefObject<HTMLElement | null>;
+  viewer: RefObject<HTMLDivElement | null>;
   visible: boolean;
   onSelect: (file: FileChange) => void;
   labels: Record<string, string>;
@@ -30,6 +34,57 @@ export function FileTree({
 }) {
   const selected = useSyncExternalStore(selection.subscribe, selection.getSnapshot);
   useDiffRenderDiagnostic('FileTree', { files, selected, visible });
+  useEffect(() => {
+    const container = tree.current;
+    if (!visible || !container) return;
+    const source = viewer.current;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let frame = 0;
+    const reveal = () => {
+      const row = container.querySelector<HTMLElement>('button[aria-current="true"]');
+      if (!row) return;
+      for (
+        let parent = row.parentElement;
+        parent && parent !== container;
+        parent = parent.parentElement
+      ) {
+        if (parent instanceof HTMLDetailsElement && !parent.open) parent.open = true;
+      }
+      // Read geometry before the single write. Fractional pixels must not cause
+      // repeated reveals when a row is already within the viewport.
+      const bounds = container.getBoundingClientRect();
+      const item = row.getBoundingClientRect();
+      const top = bounds.top + container.clientTop;
+      const bottom = top + container.clientHeight;
+      const offset = container.scrollTop;
+      const delta =
+        item.top < top - 1 ? item.top - top : item.bottom > bottom + 1 ? item.bottom - bottom : 0;
+      if (!delta) return;
+      const next = Math.max(
+        0,
+        Math.min(container.scrollHeight - container.clientHeight, offset + delta),
+      );
+      if (Math.abs(next - offset) > 1) container.scrollTo({ top: next, behavior: 'instant' });
+    };
+    const settled = () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(reveal);
+    };
+    const schedule = () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      timer = setTimeout(settled, 180);
+    };
+    // Highlight immediately, but postpone tree scrolling until the viewer settles.
+    source?.addEventListener('scroll', schedule, { passive: true });
+    schedule();
+    return () => {
+      clearTimeout(timer);
+      cancelAnimationFrame(frame);
+      source?.removeEventListener('scroll', schedule);
+    };
+  }, [selected, files, visible, tree, viewer]);
   const root = useMemo(() => buildFileTree(files), [files]);
 
   const renderThreads = (threads: readonly Thread[], file?: FileChange) => (

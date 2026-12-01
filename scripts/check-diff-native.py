@@ -362,7 +362,6 @@ def run(args):
                 viewer.scrollTop+=second.getBoundingClientRect().top-viewer.getBoundingClientRect().top+100;
                 window.diffExpectedScroll=viewer.scrollTop;
                 nav.scrollTop=100;
-                window.treeExpectedScroll=nav.scrollTop;
             """)
             native.wait_for(lambda: client.js("""
                 const viewer=document.querySelector('.diff-viewer');
@@ -370,13 +369,13 @@ def run(args):
                 return Math.abs(header.getBoundingClientRect().top-viewer.getBoundingClientRect().top)<2 &&
                     document.querySelector('.diff-layout nav button[aria-current=true]')?.title==='hello.txt';
             """), 'scroll highlights next file and sticks its header')
-            time.sleep(.25)  # Check beyond the former 180 ms reveal debounce.
-            assert client.js("""
+            native.wait_for(lambda: client.js("""
                 const nav=document.querySelector('.diff-layout nav');
-                return nav.scrollTop===window.treeExpectedScroll &&
-                    Array.from(nav.querySelectorAll('details')).every(folder=>!folder.open) &&
+                const row=nav.querySelector('button[aria-current=true]');
+                const r=row.getBoundingClientRect(), n=nav.getBoundingClientRect();
+                return nav.scrollTop>0 && r.top>=n.top-1 && r.bottom<=n.bottom+1 &&
                     document.querySelector('.diff-viewer').scrollTop===window.diffExpectedScroll;
-            """), 'highlighting must not move the sidebar or expand folders'
+            """), 'current tree row revealed without moving diff viewer')
             def assert_navigation_position():
                 time.sleep(0.5)  # Allow the visibility-triggered refresh debounce to fire.
                 native.wait_for(lambda: client.js("return !document.querySelector('.diff-panel [role=status]')"), 'navigation refresh complete')
@@ -413,13 +412,14 @@ def run(args):
             native.wait_for(lambda: client.js("""
                 const nav=document.querySelector('.diff-layout nav');
                 const row=nav.querySelector('button[aria-current=true]');
-                return row.title.includes('z-second.txt') && nav.scrollTop===window.treeExpectedScroll &&
-                    Array.from(nav.querySelectorAll('details')).every(folder=>!folder.open) &&
+                const r=row.getBoundingClientRect(), n=nav.getBoundingClientRect();
+                return row.title.includes('z-second.txt') && r.top>=n.top-1 && r.bottom<=n.bottom+1 &&
+                    Array.from(nav.querySelectorAll('details')).every(folder=>folder.open) &&
                     document.querySelector('.diff-viewer').scrollTop===0;
             """), 'tree follows scrolling back to first file')
             client.js("document.querySelector('.diff-layout nav > ul').style.paddingTop=''")
             mark('Scrolling keeps current filename header visible and updates the highlighted tree file')
-            mark('Tree highlights in both directions without changing sidebar scroll or opening folders')
+            mark('Tree reveals current row in both directions, opens ancestors and preserves diff scroll position')
             if args.navigation_only:
                 return
 

@@ -74,7 +74,7 @@
   min-width: 0;
 }
 .diff-layout nav {
-  /* Isolate manual sidebar scrolling from the diff page. */
+  /* Isolate sidebar scrolling from the diff page. */
   contain: paint;
   display: flex;
   flex-direction: column;

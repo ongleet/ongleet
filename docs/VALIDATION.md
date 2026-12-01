@@ -6,6 +6,15 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-01, Diff sidebar automatic reveal was restored with its 180 ms
+scroll-idle debounce, ancestor expansion and viewport-bounded scrolling. Diff
+behavior checks, frontend build and formatting passed. The updated native
+navigation fixture could not reach application readiness on private Xvfb,
+including with software rendering; both attempts timed out before Diff checks.
+Reports: `/tmp/ongleet-diff-native-8qnle_bt/report.json` and
+`/tmp/ongleet-diff-native-glxnw9gg/report.json`; no cleanup survivors.
+Native navigation and desktop performance remain unverified for this change.
+
 On 2026-11-30, `scripts/check-codex-startup.py` passed in private
 Xvfb/WebKitGTK with Codex 0.167.0 and an initially untrusted Git repository.
 CLI and SDK injections were rejected before writing at the directory trust
