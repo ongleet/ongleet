@@ -124,16 +124,23 @@ export function FilesContent({ tab, session, visible }: PluginContentProps) {
     }
   }
   useEffect(() => {
-    if (shared.loading) return;
-    ++generation.current;
-    pending.current = true;
-    setBusy(true);
-    const timer = window.setTimeout(() => void browse(), 150);
+    if (!visible || shared.loading) return;
+    let timer: ReturnType<typeof window.setTimeout>;
+    const schedule = () => {
+      window.clearTimeout(timer);
+      ++generation.current;
+      pending.current = true;
+      setBusy(true);
+      timer = window.setTimeout(() => void browse(), 150);
+    };
+    schedule();
+    window.addEventListener('focus', schedule);
     return () => {
+      window.removeEventListener('focus', schedule);
       window.clearTimeout(timer);
       ++generation.current;
     };
-  }, [tab.id, configuredFolder, shared.loading, showHidden, order]);
+  }, [visible, tab.id, configuredFolder, shared.loading, showHidden, order]);
   useEffect(() => {
     const file = config?.editorFile;
     if (!file) return;
