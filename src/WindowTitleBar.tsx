@@ -9,6 +9,7 @@ export function WindowTitleBar({
   quit,
   quitDisabled,
   archives,
+  shortcuts,
   defaults,
   createProject,
   disabled,
@@ -17,6 +18,7 @@ export function WindowTitleBar({
   quit: () => void;
   quitDisabled: boolean;
   archives: () => void;
+  shortcuts: () => void;
   defaults: () => void;
   createProject: () => void;
   disabled: boolean;
@@ -89,6 +91,14 @@ export function WindowTitleBar({
             }}
           >
             {t('Archives')}
+          </Button>
+          <Button
+            onClick={() => {
+              menu.current!.open = false;
+              shortcuts();
+            }}
+          >
+            {t('Keyboard shortcuts')}
           </Button>
           <Button
             disabled={quitDisabled}

@@ -1,5 +1,17 @@
 // English source messages are stable catalog keys. Preserve spaces in fragments.
 export const fr: Record<string, string> = {
+  'Keyboard shortcuts': 'Raccourcis clavier',
+  'Ctrl+Alt+↑ / ↓: previous / next session': 'Ctrl+Alt+↑ / ↓ : session précédente / suivante',
+  'Ctrl+Alt+← / →: previous / next tab (including split groups)':
+    'Ctrl+Alt+← / → : onglet précédent / suivant (y compris les groupes divisés)',
+  'F6 / Shift+F6: next / previous plugin region':
+    'F6 / Maj+F6 : zone suivante / précédente du plugin',
+  'Diff: J / K: next / previous file · V: toggle viewed · Enter: expand / collapse · /: filter filenames':
+    'Diff : J / K : fichier suivant / précédent · V : lu / non lu · Entrée : déplier / replier · / : filtrer les fichiers',
+  'Diff shortcuts apply outside text fields. Navigation follows the filename filter. Marking viewed collapses the file.':
+    'Les raccourcis Diff fonctionnent hors des champs de saisie. La navigation suit le filtre de fichiers. Marquer un fichier lu le replie.',
+  'Ctrl+Alt+/: keyboard shortcuts': 'Ctrl+Alt+/ : raccourcis clavier',
+
   'Automatically send new review comments to an agent':
     'Envoyer automatiquement les nouveaux commentaires de review à un agent',
   'Review correction prompt': 'Prompt de correction des reviews',

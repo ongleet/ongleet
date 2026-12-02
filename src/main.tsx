@@ -1,3 +1,4 @@
+import { adjacent } from './keyboard';
 import { NotificationBadge, notificationCount } from './components/NotificationBadge';
 import { useOpeningHighlight } from './components/useOpeningHighlight';
 import { loadTabTitles, openTabTitles, saveTabTitles } from './tab-titles';
@@ -773,6 +774,33 @@ function SessionPane({
   );
 }
 
+function ShortcutHelp({ close }: { close: () => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+  return (
+    <Dialog ref={dialog} onCancel={close} aria-label={t('Keyboard shortcuts')}>
+      <h2>{t('Keyboard shortcuts')}</h2>
+      <p>{t('Ctrl+Alt+↑ / ↓: previous / next session')}</p>
+      <p>{t('Ctrl+Alt+← / →: previous / next tab (including split groups)')}</p>
+      <p>{t('F6 / Shift+F6: next / previous plugin region')}</p>
+      <p>
+        {t(
+          'Diff: J / K: next / previous file · V: toggle viewed · Enter: expand / collapse · /: filter filenames',
+        )}
+      </p>
+      <p>
+        {t(
+          'Diff shortcuts apply outside text fields. Navigation follows the filename filter. Marking viewed collapses the file.',
+        )}
+      </p>
+      <p>{t('Ctrl+Alt+/: keyboard shortcuts')}</p>
+      <Button onClick={close}>{t('Close')}</Button>
+    </Dialog>
+  );
+}
+
 function App() {
   useLocale();
   const [appearanceReady, setAppearanceReady] = useState(!isTauri());
@@ -1005,9 +1033,101 @@ function App() {
   // A pending terminal attachment must not lock navigation or sibling tabs.
   // Quit still waits for attachments so it cannot race a new process launch.
   const disabled = busy;
+  const [shortcutHelp, setShortcutHelp] = useState(false);
+  const keyboardFocus = useRef(false);
+  useEffect(() => {
+    if (!keyboardFocus.current || busy) return;
+    keyboardFocus.current = false;
+    const selected = state.sessions.find((item) => item.id === state.selectedId);
+    // The tab button exists even while a lazy plugin is attaching.
+    const panel = document.getElementById(`tab-panel-${selected?.selectedTabId}`);
+    if (panel) {
+      panel.tabIndex = -1;
+      (panel.querySelector<HTMLElement>('.terminal textarea') ?? panel).focus();
+    } else document.getElementById(`tab-${selected?.selectedTabId}`)?.focus();
+  });
+  const navigateKeyboard = useEffectEvent((event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]'))
+      return;
+    if (event.ctrlKey && event.altKey && !event.metaKey && !event.shiftKey) {
+      if (event.key === '/' || event.code === 'Slash') {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        setShortcutHelp(true);
+        return;
+      }
+      if (!ready || disabled || event.repeat) return;
+      const session = state.sessions.find((item) => item.id === state.selectedId);
+      let command = '';
+      let id: number | undefined;
+      if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+        const sessions = state.projects.flatMap((project) =>
+          state.sessions.filter((item) => item.projectId === project.id),
+        );
+        id = adjacent(
+          sessions,
+          sessions.findIndex((item) => item.id === state.selectedId),
+          event.key === 'ArrowDown' ? 1 : -1,
+        )?.id;
+        command = 'select_session';
+      } else if (session && (event.key === 'ArrowLeft' || event.key === 'ArrowRight')) {
+        const tabs = session.tabs.filter((tab) => tab.isOpen);
+        id = adjacent(
+          tabs,
+          tabs.findIndex((tab) => tab.id === session.selectedTabId),
+          event.key === 'ArrowRight' ? 1 : -1,
+        )?.id;
+        command = 'select_tab';
+      }
+      if (id !== undefined) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        keyboardFocus.current = true;
+        void mutate(command, { id });
+      }
+    }
+    if (event.key === 'F6' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      const panel = document.getElementById(
+        `tab-panel-${state.sessions.find((item) => item.id === state.selectedId)?.selectedTabId}`,
+      );
+      const candidates = [
+        ...(panel?.querySelectorAll<HTMLElement>(
+          'input, textarea, select, button, [tabindex="0"], [contenteditable="true"]',
+        ) ?? []),
+      ].filter(
+        (element) =>
+          element.getClientRects().length &&
+          !element.matches(':disabled') &&
+          !element.closest('[hidden]'),
+      );
+      // One stop per region keeps F6 useful even for long file trees and diffs.
+      const regions = new Map<Element, HTMLElement>();
+      for (const element of candidates) {
+        const region =
+          element.closest('nav, aside, [role="toolbar"], .diff-viewer, .cm-editor') ??
+          element.parentElement!;
+        if (!regions.has(region)) regions.set(region, element);
+      }
+      const entries = [...regions];
+      const index = entries.findIndex(([region]) => region.contains(document.activeElement));
+      const next = adjacent(entries, index, event.shiftKey ? -1 : 1);
+      if (next) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        next[1].focus();
+      }
+    }
+  });
+  useEffect(() => {
+    const handle = (event: KeyboardEvent) => navigateKeyboard(event);
+    window.addEventListener('keydown', handle, true);
+    return () => window.removeEventListener('keydown', handle, true);
+  }, []);
   return (
     <main className="app">
+      {shortcutHelp && <ShortcutHelp close={() => setShortcutHelp(false)} />}
       <WindowTitleBar
+        shortcuts={() => setShortcutHelp(true)}
         archives={() => setShowArchives(true)}
         quit={() => void quit()}
         quitDisabled={!ready || disabled || restoring > 0}

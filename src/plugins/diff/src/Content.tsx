@@ -1,3 +1,4 @@
+import { isTypingTarget, adjacent } from '../../../keyboard';
 import { TabPanel } from '../../../components/Controls';
 import { t } from '../../../i18n';
 import type { PluginContentProps } from '../../types';
@@ -19,6 +20,53 @@ export function DiffContent(props: PluginContentProps) {
     controller;
   return (
     <TabPanel
+      onKeyDown={(event) => {
+        if (
+          event.defaultPrevented ||
+          event.nativeEvent.isComposing ||
+          event.ctrlKey ||
+          event.altKey ||
+          event.metaKey ||
+          event.shiftKey ||
+          isTypingTarget(event.target)
+        )
+          return;
+        const key = event.key.toLowerCase();
+        if (!['j', 'k', 'v', 'enter', '/'].includes(key)) return;
+        // Preserve Enter activation on buttons and links.
+        if (key === 'enter' && (event.target as Element).closest('button, a, summary, input'))
+          return;
+        if (key === '/') {
+          event.preventDefault();
+          event.currentTarget.querySelector<HTMLInputElement>('.diff-layout input')?.focus();
+          return;
+        }
+        if (!comparison || loading || error) return;
+        const files = comparison.files.filter((file) =>
+          `${file.oldPath}\n${file.path}`.toLowerCase().includes(filter.toLowerCase()),
+        );
+        const index = files.findIndex((file) => file.key === controller.selection.getSnapshot());
+        const file =
+          key === 'j' || key === 'k' ? adjacent(files, index, key === 'j' ? 1 : -1) : files[index];
+        if (!file) return;
+        event.preventDefault();
+        if (key === 'j' || key === 'k') controller.select(file);
+        else if (!event.repeat) {
+          const state = controller.reviews.current.get(file.key);
+          const field = key === 'v' ? 'viewed' : 'expanded';
+          if (
+            field === 'viewed' &&
+            (!controller.patches[file.key]?.text || controller.patches[file.key]?.error)
+          )
+            return;
+          controller.setReview(
+            [file.path],
+            field,
+            !state[field],
+            controller.reviews.current.revision,
+          );
+        }
+      }}
       hidden={!visible}
       className="plugin-panel diff-panel"
       id={`tab-panel-${tab.id}`}

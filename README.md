@@ -213,3 +213,13 @@ Packages depend on the build host's system libraries; see
 ## License
 
 [MIT](LICENSE). Third-party dependencies retain their respective licenses.
+
+## Keyboard shortcuts
+
+- `Ctrl+Alt+Up` / `Ctrl+Alt+Down`: previous / next session in project order, including folded projects.
+- `Ctrl+Alt+Left` / `Ctrl+Alt+Right`: previous / next open tab, including split groups.
+- `F6` / `Shift+F6`: next / previous region in the selected plugin; use `Tab` and `Shift+Tab` within a region.
+- `Ctrl+Alt+/`: open keyboard shortcut help (also available in the Application menu); `Escape` closes it.
+- Diff, outside text fields: `J` / `K` selects the next / previous file matching the filename filter; `V` toggles viewed (and collapses viewed files); `Enter` expands / collapses the selected file; `/` focuses the filename filter. Buttons retain their normal Enter action. Unavailable patches cannot be marked viewed, and review shortcuts pause during refresh.
+
+Session and tab navigation wraps around. Global navigation works from editors and terminals; modal dialogs keep their own keyboard handling.
