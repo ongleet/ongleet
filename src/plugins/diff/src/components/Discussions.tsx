@@ -14,12 +14,18 @@ export function Composer({
   autoFocus = false,
   initialText = '',
   cancel,
+  send,
+  sendDisabled = false,
+  queueing = false,
 }: {
   submit: (text: string) => void;
   label?: string;
   autoFocus?: boolean;
   initialText?: string;
   cancel?: () => void;
+  send?: (text: string) => void;
+  sendDisabled?: boolean;
+  queueing?: boolean;
 }) {
   // Keep typing native: the draft is only needed when the form is submitted.
   const textarea = useRef<HTMLTextAreaElement>(null);
@@ -32,7 +38,9 @@ export function Composer({
         const input = textarea.current;
         if (!input) return;
         try {
-          submit(input.value);
+          const sending = (e.nativeEvent as SubmitEvent).submitter?.getAttribute('name') === 'send';
+          if (sending && send) send(input.value);
+          else submit(input.value);
           input.value = '';
         } catch {
           /* Keep the draft; the shared store reports the error. */
@@ -50,6 +58,11 @@ export function Composer({
       />
       <div className="diff-composer-actions">
         <Button type="submit">{label === 'Comment' ? t('Add comment') : t(label)}</Button>
+        {send && (
+          <Button type="submit" name="send" disabled={sendDisabled}>
+            {queueing ? t('Add to queue') : t('Send to agent')}
+          </Button>
+        )}
         {cancel && (
           <Button type="button" onClick={cancel}>
             {t('Cancel')}
@@ -75,7 +88,7 @@ export function Discussion({
   thread: Thread;
   sessionId: number;
   tabId: number;
-  reply: (text: string) => void;
+  reply: (text: string) => string;
   edit: (commentId: string, text: string) => void;
   remove: () => void;
   removeComment: (commentId: string) => void;
@@ -265,7 +278,17 @@ export function Discussion({
           </article>
         ))}
       </div>
-      <Composer label="Reply" submit={reply} />
+      <Composer
+        label="Reply"
+        submit={reply}
+        sendDisabled={busy || loading || target === undefined}
+        queueing={queueing}
+        send={(text) => {
+          if (target === undefined) return;
+          const commentId = reply(text);
+          void deliver(commentId);
+        }}
+      />
       <Button type="button" className="diff-delete-thread" onClick={remove}>
         {t('Delete thread')}
       </Button>

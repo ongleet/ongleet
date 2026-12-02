@@ -68,7 +68,7 @@ export function useDiffDiscussions(sdk: PluginSdk, sessionId: number, tabId: num
         targets={targets}
         send={(commentId, target) => queueComment(thread.id, commentId, target)}
         reply={(text) => {
-          changeComments(() => comments.reply(thread.id, text, 'User'));
+          return changeComments(() => comments.reply(thread.id, text, 'User')).commentId;
         }}
         edit={(commentId, text) => {
           changeComments(() => comments.edit(thread.id, commentId, text));
@@ -98,6 +98,9 @@ export function useDiffDiscussions(sdk: PluginSdk, sessionId: number, tabId: num
     composeRevision,
     changeComments,
     sendComment,
+    queueComment,
+    targets,
+    sessionId,
     discussion,
   };
 }
