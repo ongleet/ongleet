@@ -33,14 +33,14 @@ The CLI can update the same layout with `ongleet session layout SESSION_ID
 groups, or `--direction none --secondary '[]'` to join them. `--selected TAB_ID`
 sets the inactive group's selection; `tab select` activates the target's group.
 
-| Tab              | What it brings to your workflow                                                                                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Terminal**     | Run your shell, Codex or another terminal tool with Ghostty terminal emulation. Hidden terminals keep consuming output.                                                               |
-| **Files**        | Browse a folder tree and edit with syntax highlighting, recoverable local drafts and conflict-aware saves.                                                                            |
-| **Search**       | Find text recursively, filter paths and open matching files beside the results.                                                                                                       |
-| **Diff**         | Review branch, commit and local changes in a continuous view, with file navigation, viewed markers and discussions you can send to an agent.                                          |
-| **Note**         | Keep autosaved Markdown notes, TODOs and agent memory in a session notebook. Agents can read and update notes with revision checks.                                                   |
-| **Pull request** | Follow an explicitly linked GitHub PR, its checks and reviews alongside your work. Optionally queue a custom correction prompt to a selected agent when new reviews contain comments. |
+| Tab              | What it brings to your workflow                                                                                                                                                                              |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **Terminal**     | Run your shell, Codex or another terminal tool with Ghostty terminal emulation. Hidden terminals keep consuming output.                                                                                      |
+| **Files**        | Browse a folder tree and edit with syntax highlighting, recoverable local drafts and conflict-aware saves.                                                                                                   |
+| **Search**       | Find text recursively, filter paths and open matching files beside the results.                                                                                                                              |
+| **Diff**         | Review branch, commit and local changes in a continuous view, with file navigation, viewed markers and discussions you can send to an agent.                                                                 |
+| **Note**         | Keep autosaved Markdown notes, TODOs and agent memory in a session notebook. Tables render with aligned columns; click a cell to edit their Markdown. Agents can read and update notes with revision checks. |
+| **Pull request** | Follow an explicitly linked GitHub PR, its checks and reviews alongside your work. Optionally queue a custom correction prompt to a selected agent when new reviews contain comments.                        |
 
 Select code in Files or Diff, add a question, and **send it to an agent tab** with
 its path, line range and surrounding context. Files can send unsaved buffer text,

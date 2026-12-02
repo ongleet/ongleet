@@ -4,7 +4,9 @@ import { Annotation, Compartment, EditorState, Transaction } from '@codemirror/s
 import { EditorView, drawSelection, keymap, placeholder } from '@codemirror/view';
 import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 import { useSdk } from '../../../sdk';
-import { editorAppearance, fileLanguage } from '../../files/src/editor-syntax';
+import { editorAppearance } from '../../files/src/editor-syntax';
+
+import { markdownTables } from './markdown-tables';
 
 const externalChange = Annotation.define<boolean>();
 
@@ -64,6 +66,7 @@ export function MarkdownEditor({
           theme.of(editorAppearance(sdk.theme.getSnapshot().application)),
           editable.current.of(EditorState.readOnly.of(disabled)),
           EditorView.lineWrapping,
+          markdownTables,
           drawSelection(),
           history(),
           keymap.of([...historyKeymap, ...defaultKeymap]),
@@ -99,8 +102,8 @@ export function MarkdownEditor({
         effects: theme.reconfigure(editorAppearance(sdk.theme.getSnapshot().application)),
       });
     });
-    void fileLanguage('note.md')
-      ?.load()
+    void import('@codemirror/lang-markdown')
+      .then(({ markdown, markdownLanguage }) => markdown({ base: markdownLanguage }))
       .then(
         (support) => {
           if (view.current === editor) editor.dispatch({ effects: language.reconfigure(support) });

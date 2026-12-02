@@ -21,7 +21,7 @@
     "check:editor-merge": "node scripts/check-editor-merge.mjs",
     "check:pr-status": "node scripts/check-pr-status.mjs",
     "check:plugins": "node scripts/check-plugin-boundaries.mjs",
-    "check:note": "node scripts/check-note.mjs",
+    "check:note": "node scripts/check-note.mjs && node scripts/check-note-tables.mjs",
     "package:deb": "tauri build --bundles deb",
     "check:tab-titles": "node scripts/check-tab-titles.mjs",
     "check:branding-storage": "node scripts/check-branding-storage.mjs",
@@ -35,6 +35,7 @@
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.1",
+    "@codemirror/lang-markdown": "^6.5.2",
     "@codemirror/language": "^6.13.1",
     "@codemirror/language-data": "^6.5.2",
     "@codemirror/search": "^6.7.2",

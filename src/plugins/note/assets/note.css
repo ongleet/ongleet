@@ -92,3 +92,26 @@
   flex: 1;
   min-width: 0;
 }
+
+.note-table-preview {
+  overflow-x: auto;
+  padding: 4px 0;
+}
+.note-table-preview table {
+  border-collapse: collapse;
+  min-width: 50%;
+  max-width: 100%;
+  font-family: inherit;
+}
+.note-table-preview th,
+.note-table-preview td {
+  border: 1px solid var(--border);
+  padding: 6px 12px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  cursor: text;
+}
+.note-table-preview th {
+  background: var(--selected);
+  font-weight: 600;
+}
