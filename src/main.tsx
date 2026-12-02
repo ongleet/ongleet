@@ -787,7 +787,7 @@ function ShortcutHelp({ close }: { close: () => void }) {
       <p>{t('F6 / Shift+F6: next / previous plugin region')}</p>
       <p>
         {t(
-          'Diff: J / K: next / previous file · V: toggle viewed · Enter: expand / collapse · /: filter filenames',
+          'Diff: Alt+↓ / ↑: next / previous file · V: toggle viewed · Enter: expand / collapse · /: filter filenames',
         )}
       </p>
       <p>

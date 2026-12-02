@@ -25,14 +25,14 @@ export function DiffContent(props: PluginContentProps) {
           event.defaultPrevented ||
           event.nativeEvent.isComposing ||
           event.ctrlKey ||
-          event.altKey ||
           event.metaKey ||
           event.shiftKey ||
           isTypingTarget(event.target)
         )
           return;
         const key = event.key.toLowerCase();
-        if (!['j', 'k', 'v', 'enter', '/'].includes(key)) return;
+        const navigate = event.altKey && (key === 'arrowdown' || key === 'arrowup');
+        if (!navigate && (event.altKey || !['v', 'enter', '/'].includes(key))) return;
         // Preserve Enter activation on buttons and links.
         if (key === 'enter' && (event.target as Element).closest('button, a, summary, input'))
           return;
@@ -46,11 +46,10 @@ export function DiffContent(props: PluginContentProps) {
           `${file.oldPath}\n${file.path}`.toLowerCase().includes(filter.toLowerCase()),
         );
         const index = files.findIndex((file) => file.key === controller.selection.getSnapshot());
-        const file =
-          key === 'j' || key === 'k' ? adjacent(files, index, key === 'j' ? 1 : -1) : files[index];
+        const file = navigate ? adjacent(files, index, key === 'arrowdown' ? 1 : -1) : files[index];
         if (!file) return;
         event.preventDefault();
-        if (key === 'j' || key === 'k') controller.select(file);
+        if (navigate) controller.select(file);
         else if (!event.repeat) {
           const state = controller.reviews.current.get(file.key);
           const field = key === 'v' ? 'viewed' : 'expanded';

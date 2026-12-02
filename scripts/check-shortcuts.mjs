@@ -88,11 +88,11 @@ function key(key, overrides = {}) {
   });
   return prevented;
 }
-assert.equal(key('j'), true);
+assert.equal(key('ArrowDown', { altKey: true }), true);
 assert.equal(selection.getSnapshot(), 'c.ts', 'filtered navigation skips b.txt');
-key('j');
+key('ArrowDown', { altKey: true });
 assert.equal(selection.getSnapshot(), 'a.ts', 'navigation wraps');
-key('k');
+key('ArrowUp', { altKey: true });
 assert.equal(selection.getSnapshot(), 'c.ts');
 key('v');
 assert.deepEqual({ ...reviews.current.get('c.ts') }, { viewed: true, expanded: false });
@@ -104,14 +104,18 @@ assert.equal(key('Enter', { target: new Target(false, true) }), false, 'buttons 
 for (const overrides of [
   { target: new Target(true) },
   { ctrlKey: true },
-  { altKey: true },
+  { shiftKey: true },
   { metaKey: true },
   { nativeEvent: { isComposing: true } },
   { defaultPrevented: true },
 ]) {
-  assert.equal(key('j', overrides), false);
+  assert.equal(key('ArrowDown', { altKey: true, ...overrides }), false);
   assert.equal(selection.getSnapshot(), 'c.ts');
 }
+for (const plain of ['j', 'k', 'ArrowDown', 'ArrowUp']) {
+  assert.equal(key(plain), false, 'plain letters and arrows remain available');
+}
+assert.equal(key('v', { altKey: true }), false);
 controller.loading = true;
 assert.equal(key('v'), false);
 controller.loading = false;
@@ -119,7 +123,7 @@ controller.patches['c.ts'] = { error: 'unavailable' };
 key('v');
 assert.equal(reviews.current.get('c.ts').viewed, false);
 controller.filter = 'missing';
-assert.equal(key('j'), false);
+assert.equal(key('ArrowDown', { altKey: true }), false);
 assert.equal(key('v'), false);
 assert.equal(keyboard.adjacent([], -1, 1), undefined);
 assert.equal(keyboard.adjacent([10, 20], -1, -1), 20);
