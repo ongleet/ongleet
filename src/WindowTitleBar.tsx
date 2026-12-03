@@ -5,6 +5,7 @@ import { isTauri } from '@tauri-apps/api/core';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 
 export function WindowTitleBar({
+  diagnostics,
   report,
   quit,
   quitDisabled,
@@ -14,6 +15,7 @@ export function WindowTitleBar({
   createProject,
   disabled,
 }: {
+  diagnostics: { enabled: boolean | undefined; toggle: () => Promise<void> };
   report: (error: unknown) => void;
   quit: () => void;
   quitDisabled: boolean;
@@ -99,6 +101,17 @@ export function WindowTitleBar({
             }}
           >
             {t('Keyboard shortcuts')}
+          </Button>
+          <Button
+            disabled={diagnostics.enabled === undefined}
+            aria-pressed={diagnostics.enabled === true}
+            title={t('Ctrl+Alt+D: toggle diagnostics')}
+            onClick={() => {
+              menu.current!.open = false;
+              void diagnostics.toggle();
+            }}
+          >
+            {diagnostics.enabled ? t('Disable diagnostics') : t('Enable diagnostics')}
           </Button>
           <Button
             disabled={quitDisabled}

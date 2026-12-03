@@ -16,7 +16,13 @@ export function renderDiagnostic(event: string, details: object = {}) {
 }
 
 export function setRenderDiagnosticsEnabled(value: boolean) {
+  if (enabled === value) return;
   enabled = value;
+  if (!value) {
+    if (timer !== undefined) clearTimeout(timer);
+    timer = undefined;
+    pending.length = 0;
+  }
   renderDiagnostic('enabled');
 }
 

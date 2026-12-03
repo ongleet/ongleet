@@ -1,5 +1,8 @@
 // English source messages are stable catalog keys. Preserve spaces in fragments.
 export const fr: Record<string, string> = {
+  'Enable diagnostics': 'Activer les diagnostics',
+  'Disable diagnostics': 'Désactiver les diagnostics',
+  'Ctrl+Alt+D: toggle diagnostics': 'Ctrl+Alt+D : activer ou désactiver les diagnostics',
   'Keyboard shortcuts': 'Raccourcis clavier',
   'Ctrl+Alt+↑ / ↓: previous / next session': 'Ctrl+Alt+↑ / ↓ : session précédente / suivante',
   'Ctrl+Alt+← / →: previous / next tab (including split groups)':

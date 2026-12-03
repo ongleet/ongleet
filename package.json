@@ -21,6 +21,7 @@
     "check:editor-merge": "node scripts/check-editor-merge.mjs",
     "check:pr-status": "node scripts/check-pr-status.mjs",
     "check:plugins": "node scripts/check-plugin-boundaries.mjs",
+    "check:diagnostics": "node scripts/check-diagnostics.mjs",
     "check:sdk-settings": "node scripts/check-sdk-settings.mjs && node scripts/check-sdk-refresh-queue.mjs",
     "check:note": "node scripts/check-note.mjs && node scripts/check-note-tables.mjs",
     "package:deb": "tauri build --bundles deb",

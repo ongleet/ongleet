@@ -3,12 +3,17 @@ use std::{
     fs::File,
     io::Write,
     path::{Path, PathBuf},
-    sync::{Mutex, OnceLock},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Mutex, OnceLock,
+    },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
 use tauri::Manager;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
+static ENABLED: OnceLock<AtomicBool> = OnceLock::new();
+static INSTALLED: AtomicBool = AtomicBool::new(false);
 static LOG: OnceLock<Mutex<Log>> = OnceLock::new();
 struct Log {
     files: std::sync::Arc<dyn crate::system::SystemFiles>,
@@ -19,7 +24,13 @@ struct Log {
 }
 
 pub fn enabled() -> bool {
-    std::env::var_os("ONGLEET_DEBUG").as_deref() == Some(std::ffi::OsStr::new("1"))
+    ENABLED
+        .get_or_init(|| {
+            AtomicBool::new(
+                std::env::var_os("ONGLEET_DEBUG").as_deref() == Some(std::ffi::OsStr::new("1")),
+            )
+        })
+        .load(Ordering::Relaxed)
 }
 
 pub fn init(
@@ -27,7 +38,7 @@ pub fn init(
     paths: &dyn crate::system::SystemPaths,
     directory: &Path,
 ) -> std::io::Result<()> {
-    if !enabled() {
+    if !enabled() || LOG.get().is_some() {
         return Ok(());
     }
     let path = directory.join("debug.log");
@@ -68,6 +79,9 @@ fn open(files: &dyn crate::system::SystemFiles, path: &Path) -> std::io::Result<
 }
 
 pub fn record(message: std::fmt::Arguments<'_>) {
+    if !enabled() {
+        return;
+    }
     let Some(log) = LOG.get() else { return };
     let Ok(mut log) = log.try_lock() else { return };
 
@@ -101,14 +115,19 @@ impl Log {
     }
 }
 
-pub fn install(app: &tauri::App) -> tauri::Result<()> {
-    if !enabled() {
+pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
+    if !enabled() || INSTALLED.load(Ordering::Relaxed) {
         return Ok(());
     }
     app.state::<crate::system::SystemServices>()
         .desktop
-        .install_diagnostics(app, std::sync::Arc::new(record_native))
+        .install_diagnostics(
+            app,
+            std::sync::Arc::new(record_native),
+            std::sync::Arc::new(enabled),
+        )
         .map_err(std::io::Error::other)?;
+    INSTALLED.store(true, Ordering::Relaxed);
     Ok(())
 }
 
@@ -144,6 +163,32 @@ impl Drop for Operation {
 mod tests {
     use super::*;
     use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn runtime_log_pauses_and_reuses_existing_breadcrumbs() {
+        let directory = std::env::temp_dir().join(format!(
+            "ongleet-runtime-diagnostics-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&directory).unwrap();
+        let services = crate::system::services();
+        let previous = enabled();
+        let flag = ENABLED.get().unwrap();
+        flag.store(true, Ordering::Relaxed);
+        init(services.files.clone(), services.paths.as_ref(), &directory).unwrap();
+        record(format_args!("first-runtime-marker"));
+        flag.store(false, Ordering::Relaxed);
+        record(format_args!("disabled-marker"));
+        flag.store(true, Ordering::Relaxed);
+        init(services.files.clone(), services.paths.as_ref(), &directory).unwrap();
+        record(format_args!("second-runtime-marker"));
+        let contents = std::fs::read_to_string(directory.join("debug.log")).unwrap();
+        assert!(contents.contains("first-runtime-marker"));
+        assert!(contents.contains("second-runtime-marker"));
+        assert!(!contents.contains("disabled-marker"));
+        flag.store(previous, Ordering::Relaxed);
+        std::fs::remove_dir_all(directory).unwrap();
+    }
 
     #[test]
     fn rotation_keeps_recent_breadcrumbs_bounded_and_private() {
@@ -185,6 +230,9 @@ mod tests {
 }
 
 fn record_native(event: crate::system::NativeDiagnostic) {
+    if !enabled() {
+        return;
+    }
     use crate::system::NativeDiagnostic;
     match event {
         NativeDiagnostic::Load(event) => record(format_args!("webview load={event}")),
@@ -200,4 +248,48 @@ fn record_native(event: crate::system::NativeDiagnostic) {
         }
         NativeDiagnostic::Installed => record(format_args!("native diagnostics installed")),
     }
+}
+
+#[tauri::command]
+pub fn diagnostics_enabled() -> bool {
+    enabled()
+}
+
+/// Runs on the UI thread, installing native hooks once and preserving existing logs.
+#[tauri::command]
+pub fn set_diagnostics(app: tauri::AppHandle, value: bool) -> Result<bool, String> {
+    use tauri::Emitter;
+    enabled();
+    let flag = ENABLED.get().unwrap();
+    if value {
+        flag.store(true, Ordering::Relaxed);
+        let services = app.state::<crate::system::SystemServices>();
+        let result = (|| {
+            let directory = services
+                .paths
+                .data_directory(crate::control::paths::APPLICATION_ID)?;
+            init(services.files.clone(), services.paths.as_ref(), &directory)
+                .map_err(|error| error.to_string())?;
+            install(&app).map_err(|error| error.to_string())
+        })();
+        if let Err(error) = result {
+            flag.store(false, Ordering::Relaxed);
+            let _ = app.emit("diagnostics-changed", false);
+            return Err(error);
+        }
+        record(format_args!("diagnostics enabled"));
+    } else {
+        record(format_args!("diagnostics disabled"));
+        flag.store(false, Ordering::Relaxed);
+    }
+    let _ = app.emit("diagnostics-changed", value);
+    #[cfg(any(feature = "profiling", debug_assertions))]
+    if let Some(window) = app.get_webview_window("main") {
+        if value {
+            window.open_devtools();
+        } else {
+            window.close_devtools();
+        }
+    }
+    Ok(value)
 }

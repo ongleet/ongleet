@@ -334,8 +334,9 @@ pub trait DesktopService: Send + Sync {
     fn open_uri(&self, uri: String) -> SystemFuture<'_, ()>;
     fn install_diagnostics(
         &self,
-        app: &tauri::App,
+        app: &tauri::AppHandle,
         record: Arc<dyn Fn(NativeDiagnostic) + Send + Sync>,
+        enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<(), String>;
 }
 

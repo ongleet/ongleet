@@ -1,3 +1,4 @@
+import { useDiagnostics } from './useDiagnostics';
 import { adjacent } from './keyboard';
 import { NotificationBadge, notificationCount } from './components/NotificationBadge';
 import { useOpeningHighlight } from './components/useOpeningHighlight';
@@ -796,6 +797,7 @@ function ShortcutHelp({ close }: { close: () => void }) {
         )}
       </p>
       <p>{t('Ctrl+Alt+/: keyboard shortcuts')}</p>
+      <p>{t('Ctrl+Alt+D: toggle diagnostics')}</p>
       <Button onClick={close}>{t('Close')}</Button>
     </Dialog>
   );
@@ -857,6 +859,7 @@ function App() {
     setRestoring(restoringRef.current);
   }, []);
   const report: Report = (error) => setError(String(error));
+  const diagnostics = useDiagnostics(report);
   const markBusy = useCallback((busy: boolean) => {
     busyRef.current = busy;
     setBusy(busy);
@@ -1056,6 +1059,12 @@ function App() {
         setShortcutHelp(true);
         return;
       }
+      if (event.code === 'KeyD' && !event.repeat) {
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        void diagnostics.toggle();
+        return;
+      }
       if (!ready || disabled || event.repeat) return;
       const session = state.sessions.find((item) => item.id === state.selectedId);
       let command = '';
@@ -1127,6 +1136,7 @@ function App() {
     <main className="app">
       {shortcutHelp && <ShortcutHelp close={() => setShortcutHelp(false)} />}
       <WindowTitleBar
+        diagnostics={diagnostics}
         shortcuts={() => setShortcutHelp(true)}
         archives={() => setShowArchives(true)}
         quit={() => void quit()}

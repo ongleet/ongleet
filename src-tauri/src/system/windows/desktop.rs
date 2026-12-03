@@ -163,8 +163,9 @@ impl DesktopService for super::Windows {
     }
     fn install_diagnostics(
         &self,
-        _app: &tauri::App,
+        _app: &tauri::AppHandle,
         record: Arc<dyn Fn(NativeDiagnostic) + Send + Sync>,
+        _enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<(), String> {
         record(NativeDiagnostic::Installed);
         *self.diagnostics.lock().unwrap() = Some(record);

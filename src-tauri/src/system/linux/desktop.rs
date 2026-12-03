@@ -130,10 +130,11 @@ impl DesktopService for super::Linux {
     }
     fn install_diagnostics(
         &self,
-        app: &tauri::App,
+        app: &tauri::AppHandle,
         record: Arc<dyn Fn(NativeDiagnostic) + Send + Sync>,
+        enabled: Arc<dyn Fn() -> bool + Send + Sync>,
     ) -> Result<(), String> {
-        diagnostics(app, record).map_err(|e| e.to_string())
+        diagnostics(app, record, enabled).map_err(|e| e.to_string())
     }
 }
 fn geometry(window: &tauri::WebviewWindow, saved: Arc<Mutex<Geometry>>) -> tauri::Result<()> {
@@ -217,8 +218,9 @@ fn activate(window: &tauri::WebviewWindow) -> tauri::Result<()> {
     Ok(())
 }
 fn diagnostics(
-    app: &tauri::App,
+    app: &tauri::AppHandle,
     record: Arc<dyn Fn(NativeDiagnostic) + Send + Sync>,
+    enabled: Arc<dyn Fn() -> bool + Send + Sync>,
 ) -> tauri::Result<()> {
     for (_, window) in app.webview_windows() {
         let record = record.clone();
@@ -249,6 +251,9 @@ fn diagnostics(
     let heartbeat = record.clone();
     let mut ticks = 0u64;
     gtk::glib::timeout_add_seconds_local(30, move || {
+        if !enabled() {
+            return gtk::glib::ControlFlow::Continue;
+        }
         ticks += 1;
         // Read only allowlisted counters, never environment or terminal contents.
         for counter in resource_counters() {

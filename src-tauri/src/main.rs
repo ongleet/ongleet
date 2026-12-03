@@ -675,7 +675,7 @@ fn run(services: system::SystemServices) -> Result<(), String> {
         .setup(move |app| {
             services.desktop.install_menu(app)?;
             window_state::WindowState::install(app, directory.clone())?;
-            diagnostics::install(app)?;
+            diagnostics::install(app.handle())?;
             #[cfg(feature = "profiling")]
             if diagnostics::enabled() {
                 if let Some(window) = app.get_webview_window("main") {
@@ -737,6 +737,8 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             parse_actions,
             format_actions,
             save_project_actions,
+            diagnostics::diagnostics_enabled,
+            diagnostics::set_diagnostics,
             application_status,
             quit,
             defaults,
