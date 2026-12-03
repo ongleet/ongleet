@@ -356,11 +356,19 @@ input has no added delay. Acknowledgement still certifies only the PTY write.
 
 ## Tab notifications
 
-SDK notification, focus and tag changes emit `session-changed` with
+SDK notification, focus and tag changes, plus native Codex activity updates, emit `session-changed` with
 `settingsChanged: false`. Settings subscriptions skip these runtime events;
 agent observers and the host still receive them. Configuration/storage writes
 emit `settingsChanged: true`; unclassified native/CLI events still refresh settings.
 Run `mise exec -- npm run check:sdk-settings` for event routing and cleanup checks.
+
+Settings hooks fetch session and global defaults in one `readSettings` request.
+Concurrent readers on one attachment share the pending request without caching
+its result. Refreshes batch events over 25 ms, allow one read at a time and discard
+responses invalidated during the read; disposal cancels scheduled work.
+Namespace reads serialize only the requested data instead of cloning all sessions.
+Repeated notification focus values share the frontend update; native no-op focus
+updates do not broadcast `session-changed`, including hidden tabs at startup.
 
 Plugins own keyed unread counts through `sdk.tab.setNotification(key, count = 1)`
 and `sdk.tab.removeNotification(key)`. Setting a key replaces its count, preserving

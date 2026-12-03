@@ -122,6 +122,7 @@ pub enum Request {
     Configure {
         patch: serde_json::Value,
     },
+    ReadSettings,
     ReadData {
         scope: Scope,
     },
@@ -221,6 +222,7 @@ pub async fn sdk_request(
         Request::SetTabTag { .. } => "setTabTag",
         Request::SessionTags => "sessionTags",
         Request::Configure { .. } => "configure",
+        Request::ReadSettings => "readSettings",
         Request::ReadData { .. } => "readData",
         Request::ReplaceData { .. } => "replaceData",
         Request::Process { .. } => "process",
@@ -357,7 +359,7 @@ pub async fn sdk_request(
         &request,
         Request::Configure { .. } | Request::ReplaceData { .. }
     );
-    let changed = matches!(
+    let mut changed = matches!(
         &request,
         Request::Configure { .. }
             | Request::ReplaceData { .. }
@@ -390,8 +392,8 @@ pub async fn sdk_request(
         None
     };
     let watch_app = app.clone();
-    let result =
-        tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+    let (result, changed) =
+        tauri::async_runtime::spawn_blocking(move || -> Result<(serde_json::Value, bool), String> {
             if job.is_some() {
                 let job = job.unwrap();
                 let result = match request {
@@ -432,7 +434,7 @@ pub async fn sdk_request(
                         guard.plugin_jobs.remove(&id);
                     }
                 }
-                return result;
+                return result.map(|value| (value, false));
             }
             // Keep metadata operations atomic with attachment and tab validation.
             let mut guard = registry.lock().map_err(|e| e.to_string())?;
@@ -544,7 +546,7 @@ pub async fn sdk_request(
                     Ok(serde_json::Value::Null)
                 }
                 Request::SetTabNotificationFocus { focused } => {
-                    guard.set_tab_notification_focus(id, focused)?;
+                    changed = guard.set_tab_notification_focus(id, focused)?;
                     Ok(serde_json::Value::Null)
                 }
                 Request::SetTabTag { key, tag } => {
@@ -582,31 +584,18 @@ pub async fn sdk_request(
                 } => serde_json::to_value(super::settings::replace(
                     &system, &plugin, revision, version, value,
                 )?),
+                Request::ReadSettings => Ok(serde_json::json!({
+                    "settings": guard.read_plugin_data(session_id, None, &format!("{plugin}.settings"))?,
+                    "globalSettings": super::settings::read(&system, &plugin)?,
+                })),
                 Request::ReadData { scope } => {
-                    let snapshot = guard.snapshot();
-                    let session = snapshot
-                        .sessions
-                        .iter()
-                        .find(|s| s.id == session_id)
-                        .ok_or("Session unavailable")?;
-                    let data = match scope {
-                        Scope::Session | Scope::Settings => &session.plugin_data,
-                        Scope::GlobalSettings => unreachable!(),
-                        Scope::Tab => {
-                            &session
-                                .tabs
-                                .iter()
-                                .find(|t| t.id == id)
-                                .ok_or("Tab unavailable")?
-                                .plugin_data
-                        }
-                    };
                     let namespace = if matches!(scope, Scope::Settings) {
                         format!("{plugin}.settings")
                     } else {
                         plugin.clone()
                     };
-                    serde_json::to_value(data.get(&namespace))
+                    let tab_id = matches!(scope, Scope::Tab).then_some(id);
+                    serde_json::to_value(guard.read_plugin_data(session_id, tab_id, &namespace)?)
                 }
                 Request::ReplaceData {
                     scope,
@@ -689,7 +678,7 @@ pub async fn sdk_request(
                 }
                 Request::Process { .. } | Request::OpenFile { .. } => unreachable!(),
             };
-            json.map_err(|e| e.to_string())
+            json.map(|value| (value, changed)).map_err(|e| e.to_string())
         })
         .await
         .map_err(|e| SdkError::from(e.to_string()))?
@@ -833,7 +822,10 @@ async fn pty_operation(
             }
             PtyRequest::CodexReady { launch, .. } => {
                 guard.codex_input_ready(id, &launch)?;
-                let _ = app.emit("session-changed", ());
+                let _ = app.emit(
+                    "session-changed",
+                    serde_json::json!({ "settingsChanged": false }),
+                );
                 Ok(serde_json::Value::Null)
             }
             PtyRequest::Connect {
@@ -878,7 +870,10 @@ async fn pty_operation(
                 .tags_for_tab(id)
                 .is_ok_and(|current| current != previous)
             {
-                let _ = app.emit("session-changed", ());
+                let _ = app.emit(
+                    "session-changed",
+                    serde_json::json!({ "settingsChanged": false }),
+                );
             }
         }
         json.map_err(|e| e.to_string())

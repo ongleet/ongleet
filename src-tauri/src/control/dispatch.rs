@@ -100,6 +100,7 @@ pub fn handle(
             return Err(RpcError::new("not_found", "Archive ID is unavailable"));
         }
     }
+    let settings_changed = !matches!(&command, Command::CodexActivity { .. });
     let mut changed = false;
     let mut effect = Effect::None;
     let data = match command {
@@ -639,7 +640,10 @@ pub fn handle(
     };
     drop(registry);
     if changed {
-        if let Err(error) = app.emit("session-changed", ()) {
+        if let Err(error) = app.emit(
+            "session-changed",
+            json!({ "settingsChanged": settings_changed }),
+        ) {
             eprintln!("Session change committed; UI notification failed: {error}");
         }
     }

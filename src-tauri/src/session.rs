@@ -580,6 +580,30 @@ impl Drop for SessionRegistry {
 }
 
 impl SessionRegistry {
+    pub fn read_plugin_data(
+        &self,
+        session_id: u64,
+        tab_id: Option<u64>,
+        namespace: &str,
+    ) -> Result<Option<&Namespace>, String> {
+        let session = self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .ok_or("Session unavailable")?;
+        let data = if let Some(id) = tab_id {
+            &session
+                .tabs
+                .iter()
+                .find(|tab| tab.id == id)
+                .ok_or("Tab unavailable")?
+                .plugin_data
+        } else {
+            &session.plugin_data
+        };
+        Ok(data.get(namespace))
+    }
+
     pub fn replace_plugin_data(
         &mut self,
         session_id: u64,
@@ -908,15 +932,15 @@ impl SessionRegistry {
         Ok(())
     }
 
-    pub fn set_tab_notification_focus(&mut self, id: u64, focused: bool) -> Result<(), String> {
+    pub fn set_tab_notification_focus(&mut self, id: u64, focused: bool) -> Result<bool, String> {
         self.open_plugin_tab(id)?;
         if focused {
-            self.focused_tabs.insert(id);
-            self.tab_notifications.remove(&id);
+            let changed = self.focused_tabs.insert(id);
+            let cleared = self.tab_notifications.remove(&id).is_some();
+            Ok(changed || cleared)
         } else {
-            self.focused_tabs.remove(&id);
+            Ok(self.focused_tabs.remove(&id))
         }
-        Ok(())
     }
 
     pub fn is_codex_tab(&self, tab_id: u64) -> Result<bool, String> {

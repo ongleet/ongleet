@@ -1251,6 +1251,24 @@ fn plugin_namespaces_conflict_bound_owners_and_survive_archive_restart() {
         )
         .unwrap();
     assert_eq!(first.revision, 1);
+    let shared = registry
+        .read_plugin_data(session, None, "files")
+        .unwrap()
+        .unwrap();
+    assert_eq!(shared.revision, 1);
+    assert_eq!(shared.value["shared"], "original");
+    assert!(registry
+        .read_plugin_data(session, Some(tab), "files")
+        .unwrap()
+        .is_none());
+    assert!(registry
+        .read_plugin_data(session, None, "files.settings")
+        .unwrap()
+        .is_none());
+    assert!(registry.read_plugin_data(u64::MAX, None, "files").is_err());
+    assert!(registry
+        .read_plugin_data(session, Some(u64::MAX), "files")
+        .is_err());
     assert!(registry
         .replace_plugin_data(
             session,

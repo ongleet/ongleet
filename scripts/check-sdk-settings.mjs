@@ -19,7 +19,7 @@ const boundary = moduleUrl(`
   }
   export async function invoke(command, args) {
     globalThis.sdkSettingsCheck.calls.push({ command, args });
-    return null;
+    return globalThis.sdkSettingsCheck.respond?.(command, args) ?? null;
   }
   export class Channel {}
   export const themeAccess = {};
@@ -64,9 +64,56 @@ assert.deepEqual(
 stopSettings();
 emit({ settingsChanged: true });
 assert.equal(pending.length, 4, 'Unsubscribed settings readers must remain inactive');
+// Two components sharing an attachment must use one combined native read.
+let release;
+globalThis.sdkSettingsCheck.respond = (command, args) => {
+  if (args?.request?.operation === 'readSettings')
+    return new Promise((resolve) => {
+      release = resolve;
+    });
+};
+const before = calls.length;
+const first = sdk.storage.readSettings();
+const second = sdk.storage.readSettings();
+await new Promise(setImmediate);
+assert.equal(calls.length - before, 1);
+const record = {
+  settings: { revision: 1, version: 1, value: { enabled: true } },
+  globalSettings: null,
+};
+release(record);
+assert.deepEqual(await first, record);
+assert.deepEqual(await second, record);
+const fresh = sdk.storage.readSettings();
+await new Promise(setImmediate);
+assert.equal(calls.length - before, 2, 'Finished reads must not become a stale cache');
+release({ ...record, settings: null });
+assert.equal((await fresh).settings, null);
+globalThis.sdkSettingsCheck.respond = (command, args) => {
+  if (args?.request?.operation === 'readSettings') throw new Error('Read failed');
+};
+await assert.rejects(sdk.storage.readSettings(), /Read failed/);
+globalThis.sdkSettingsCheck.respond = () => record;
+assert.deepEqual(await sdk.storage.readSettings(), record, 'Failed reads must permit retries');
+
+const focusCalls = () =>
+  calls.filter((call) => call.args?.request?.operation === 'setTabNotificationFocus');
+await Promise.all(Array.from({ length: 89 }, () => sdk.tab.setNotificationFocus(false)));
+assert.equal(focusCalls().length, 1, 'Duplicate focus states must share one request');
+await sdk.tab.setNotificationFocus(true);
+await sdk.tab.setNotificationFocus(false);
+assert.deepEqual(
+  focusCalls().map((call) => call.args.request.focused),
+  [false, true, false],
+);
+globalThis.sdkSettingsCheck.respond = (command, args) => {
+  if (args?.request?.operation === 'setTabNotificationFocus') throw new Error('Focus failed');
+};
+await assert.rejects(sdk.tab.setNotificationFocus(true), /Focus failed/);
+globalThis.sdkSettingsCheck.respond = () => null;
+await sdk.tab.setNotificationFocus(true);
+assert.equal(focusCalls().length, 5, 'Failed focus updates must permit retries');
 await sdk.dispose();
 assert.equal(listeners.size, 0, 'Disposal must release event listeners');
 delete globalThis.sdkSettingsCheck;
-console.log(
-  'PASS: notification bursts skip settings reads; runtime, settings, legacy events and cleanup preserved',
-);
+console.log('PASS: event routing, shared combined reads, focus deduplication, retries and cleanup');

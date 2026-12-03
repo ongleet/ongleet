@@ -441,6 +441,14 @@ exclusive file lock and flushed atomic replacement. Session overrides survive
 archival/restoration with the session. Existing `'session'` and `'tab'` data
 remain independent, including the PR association namespace.
 
+`storage.readSettings<T>()` returns `{ settings, globalSettings }` in one native
+request. Concurrent calls on the same attachment share the pending read; completed
+results are not cached. `storage.subscribe(callback, { settingsOnly: true })`
+skips classified notification, focus and Codex activity events. Subscriptions
+without this option still receive all metadata events for agent observation.
+`useSessionSettings` batches refresh events over 25 ms and serializes reloads,
+discarding responses superseded by a newer event.
+
 `useSessionSettings(sdk, defaults)` subscribes to metadata changes and resolves
 built-in defaults → global overrides → session overrides. Its `patch` method
 stores explicit fields; `patch({}, scope, true)` removes the overrides at that

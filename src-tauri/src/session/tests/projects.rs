@@ -931,13 +931,17 @@ fn tab_notifications_are_isolated_acknowledged_on_focus_and_removed_on_close() {
     assert_eq!(unread(&registry, second), 1);
     assert!(registry.set_tab_notification(first, "".into(), 1).is_err());
     assert_eq!(unread(&registry, first), 3);
-    registry.set_tab_notification_focus(first, true).unwrap();
+    assert!(!registry.set_tab_notification_focus(first, false).unwrap());
+    assert_eq!(unread(&registry, first), 3);
+    assert!(registry.set_tab_notification_focus(first, true).unwrap());
+    assert!(!registry.set_tab_notification_focus(first, true).unwrap());
     assert_eq!(unread(&registry, first), 0);
     registry
         .set_tab_notification(first, "response".into(), 1)
         .unwrap();
     assert_eq!(unread(&registry, first), 0);
-    registry.set_tab_notification_focus(first, false).unwrap();
+    assert!(registry.set_tab_notification_focus(first, false).unwrap());
+    assert!(!registry.set_tab_notification_focus(first, false).unwrap());
     registry
         .set_tab_notification(first, "response".into(), 1)
         .unwrap();

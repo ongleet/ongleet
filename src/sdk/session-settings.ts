@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { PluginSdk } from './index';
 import type { Namespace } from './types';
+import { createRefreshQueue } from './refresh-queue';
 
 /** Settings belong to the calling plugin type and session, independently of tab data. */
 export function useSessionSettings<T extends object>(sdk: PluginSdk, defaults: T) {
@@ -11,31 +12,34 @@ export function useSessionSettings<T extends object>(sdk: PluginSdk, defaults: T
   const generation = useRef(0);
   useEffect(() => {
     let active = true;
+    let readGeneration = 0;
     let unsubscribe: (() => void) | undefined;
-    const load = async () => {
-      const current = ++generation.current;
-      try {
-        const [next, global] = await Promise.all([
-          sdk.storage.read<Partial<T>>('settings'),
-          sdk.storage.read<Partial<T>>('globalSettings'),
-        ]);
+    const refresh = createRefreshQueue(
+      async () => {
+        const current = (readGeneration = ++generation.current);
+        return { ...(await sdk.storage.readSettings<Partial<T>>()), current };
+      },
+      ({ settings, globalSettings, current }) => {
         if (active && current === generation.current) {
-          setSaved(next);
-          setGlobal(global);
+          setSaved(settings);
+          setGlobal(globalSettings);
           setError('');
+          setLoading(false);
         }
-      } catch (error) {
-        if (active && current === generation.current) setError(String(error));
-      } finally {
-        if (active && current === generation.current) setLoading(false);
-      }
-    };
+      },
+      (error) => {
+        if (active && readGeneration === generation.current) {
+          setError(String(error));
+          setLoading(false);
+        }
+      },
+    );
     void sdk.storage
-      .subscribe(() => void load(), { settingsOnly: true })
+      .subscribe(refresh.schedule, { settingsOnly: true })
       .then((stop) => {
         if (active) {
           unsubscribe = stop;
-          void load();
+          void refresh.refresh();
         } else stop();
       })
       .catch((error) => {
@@ -47,6 +51,7 @@ export function useSessionSettings<T extends object>(sdk: PluginSdk, defaults: T
     return () => {
       active = false;
       ++generation.current;
+      refresh.dispose();
       unsubscribe?.();
     };
   }, [sdk]);

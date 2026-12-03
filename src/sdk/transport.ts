@@ -40,6 +40,13 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
   const attachment = crypto.randomUUID();
   let disposed = false;
   let notificationFocusUpdate = Promise.resolve();
+  let notificationFocus: boolean | undefined;
+  let settingsRead:
+    | Promise<{
+        settings: Namespace<unknown> | null;
+        globalSettings: Namespace<unknown> | null;
+      }>
+    | undefined;
   const ready = call<void>('sdk_attach', { id, attachment });
   let interactionCleanup: (() => void) | undefined;
   let interactionRegistration = Promise.resolve();
@@ -116,10 +123,14 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         request<void>('setTabNotification', { key, count }),
       removeNotification: (key: string) => request<void>('setTabNotification', { key, count: 0 }),
       setNotificationFocus: (focused: boolean) => {
+        if (notificationFocus === focused) return notificationFocusUpdate;
+        notificationFocus = focused;
         const update = notificationFocusUpdate.then(() =>
           request<void>('setTabNotificationFocus', { focused }),
         );
-        notificationFocusUpdate = update.catch(() => {});
+        notificationFocusUpdate = update.catch(() => {
+          notificationFocus = undefined;
+        });
         return update;
       },
       setTag: (key: string, tag: SessionTag) => request<SessionTag[]>('setTabTag', { key, tag }),
@@ -285,6 +296,21 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         request<TextDocument>('saveText', options),
     },
     storage: {
+      readSettings: <T = unknown>() => {
+        // Share concurrent content/configuration reads, never retain a stale result.
+        if (!settingsRead) {
+          settingsRead = request<{
+            settings: Namespace<unknown> | null;
+            globalSettings: Namespace<unknown> | null;
+          }>('readSettings').finally(() => {
+            settingsRead = undefined;
+          });
+        }
+        return settingsRead as Promise<{
+          settings: Namespace<T> | null;
+          globalSettings: Namespace<T> | null;
+        }>;
+      },
       subscribe: async (changed: () => void, options?: { settingsOnly?: boolean }) => {
         await ready;
         if (disposed) throw new SdkError('unavailable', 'Plugin attachment disposed');
