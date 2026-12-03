@@ -31,7 +31,7 @@ export function useSessionSettings<T extends object>(sdk: PluginSdk, defaults: T
       }
     };
     void sdk.storage
-      .subscribe(() => void load())
+      .subscribe(() => void load(), { settingsOnly: true })
       .then((stop) => {
         if (active) {
           unsubscribe = stop;

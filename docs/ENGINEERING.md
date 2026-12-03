@@ -356,6 +356,12 @@ input has no added delay. Acknowledgement still certifies only the PTY write.
 
 ## Tab notifications
 
+SDK notification, focus and tag changes emit `session-changed` with
+`settingsChanged: false`. Settings subscriptions skip these runtime events;
+agent observers and the host still receive them. Configuration/storage writes
+emit `settingsChanged: true`; unclassified native/CLI events still refresh settings.
+Run `mise exec -- npm run check:sdk-settings` for event routing and cleanup checks.
+
 Plugins own keyed unread counts through `sdk.tab.setNotification(key, count = 1)`
 and `sdk.tab.removeNotification(key)`. Setting a key replaces its count, preserving
 other keys and tabs. Each tab accepts up to 16 keys of at most 80 bytes. Counts are

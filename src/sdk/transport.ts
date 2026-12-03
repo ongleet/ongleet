@@ -285,13 +285,23 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         request<TextDocument>('saveText', options),
     },
     storage: {
-      subscribe: async (changed: () => void) => {
+      subscribe: async (changed: () => void, options?: { settingsOnly?: boolean }) => {
         await ready;
         if (disposed) throw new SdkError('unavailable', 'Plugin attachment disposed');
         let active = true;
-        const unlisten = await listen('session-changed', () => {
-          if (active && !disposed) changed();
-        }).catch((error) => {
+        const unlisten = await listen<{ settingsChanged?: boolean } | null>(
+          'session-changed',
+          ({ payload }) => {
+            // Agent observers still need runtime events; settings readers do not.
+            // Unclassified events (including CLI changes) retain the full refresh.
+            if (
+              active &&
+              !disposed &&
+              (!options?.settingsOnly || payload?.settingsChanged !== false)
+            )
+              changed();
+          },
+        ).catch((error) => {
           throw sdkError(error);
         });
         const dispose = () => {

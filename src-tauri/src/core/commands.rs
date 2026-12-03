@@ -353,6 +353,10 @@ pub async fn sdk_request(
             .map(|_| serde_json::Value::Null)
             .map_err(SdkError::from);
     }
+    let settings_changed = matches!(
+        &request,
+        Request::Configure { .. } | Request::ReplaceData { .. }
+    );
     let changed = matches!(
         &request,
         Request::Configure { .. }
@@ -691,7 +695,10 @@ pub async fn sdk_request(
         .map_err(|e| SdkError::from(e.to_string()))?
         .map_err(SdkError::from)?;
     if changed {
-        let _ = app.emit("session-changed", ());
+        let _ = app.emit(
+            "session-changed",
+            serde_json::json!({ "settingsChanged": settings_changed }),
+        );
     }
     Ok(result)
 }
