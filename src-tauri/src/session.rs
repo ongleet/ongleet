@@ -1,4 +1,4 @@
-use crate::storage::{Metadata, MetadataStore};
+use crate::storage::{Metadata, MetadataStore, MetadataUpdate};
 use crate::terminal_session::TerminalSession;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -6,7 +6,7 @@ use std::collections::HashMap;
 pub mod archives;
 pub mod cleanup;
 pub type PluginData = std::collections::BTreeMap<String, Namespace>;
-#[derive(Debug, Clone, Deserialize, Serialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Namespace {
     pub version: u32,
     pub revision: u64,
@@ -192,6 +192,27 @@ impl SessionRegistry {
         Ok(self.snapshot())
     }
 
+    fn persist_update(&mut self, update: MetadataUpdate) -> Result<Snapshot, String> {
+        if let Some(store) = &mut self.store {
+            store.update(&update)?;
+        }
+        // Failed writes leave memory untouched. Successful writes must also
+        // survive a later full-snapshot rollback without cloning all metadata.
+        update.apply(
+            &mut self.projects,
+            &mut self.sessions,
+            &mut self.selected_id,
+        );
+        if let Some(saved) = &mut self.last_saved {
+            update.apply(
+                &mut saved.snapshot.projects,
+                &mut saved.snapshot.sessions,
+                &mut saved.snapshot.selected_id,
+            );
+        }
+        Ok(self.snapshot())
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         Snapshot {
             projects: self.projects.clone(),
@@ -346,19 +367,27 @@ impl SessionRegistry {
         let name = valid_name(name)?;
         let session = self
             .sessions
-            .iter_mut()
+            .iter()
             .find(|w| w.id == id)
             .ok_or("Session is unavailable")?;
         if session.base_directory != directory {
             validate_directory(&directory)?;
         }
-        if let Some(description) = description {
-            session.description = description;
+        let description = description.unwrap_or_else(|| session.description.clone());
+        if session.name == name
+            && session.base_directory == directory
+            && session.project_id == project_id
+            && session.description == description
+        {
+            return Ok(self.snapshot());
         }
-        session.name = name;
-        session.base_directory = directory;
-        session.project_id = project_id;
-        self.persist()
+        self.persist_update(MetadataUpdate::SessionDetails {
+            id,
+            name,
+            directory,
+            project_id,
+            description,
+        })
     }
 
     pub fn update(&mut self, id: u64, name: String, directory: String) -> Result<Snapshot, String> {
@@ -370,8 +399,10 @@ impl SessionRegistry {
         if !self.sessions.iter().any(|w| w.id == id) {
             return Err("Session is unavailable".into());
         }
-        self.selected_id = Some(id);
-        self.persist()
+        if self.selected_id == Some(id) {
+            return Ok(self.snapshot());
+        }
+        self.persist_update(MetadataUpdate::SelectedSession(id))
     }
 
     pub fn reorder(&mut self, id: u64, position: usize) -> Result<Snapshot, String> {

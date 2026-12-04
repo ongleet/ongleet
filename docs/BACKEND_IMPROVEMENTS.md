@@ -100,9 +100,47 @@ ownership and lock ordering before introducing additional locks.
 
 ## 3. Persist local changes with targeted transactions — medium priority
 
+**Selection and rename paths implemented on 2026-12-04:** session/tab selection,
+tab rename, session detail updates (including rename) and project detail updates
+now commit one owner row through typed Diesel updates in
+[`storage/updates.rs`](../src-tauri/src/storage/updates.rs). Tab selection updates
+the active tab and split layout together. Memory and the rollback baseline change
+only after commit; repeated selections/renames skip writes. The schema, writer
+lock, immediate transactions and `synchronous=FULL` policy are unchanged.
+
+Independent SQLite audit triggers verify the affected rows and reject unexpected
+inserts/deletes. Failure tests cover read-only storage, deferred commit failure,
+split consistency, restart and a later failed full-snapshot save.
+
+A manual development-build benchmark compares the former full-save path with
+the targeted registry operations. Each case performs twenty alternating changes
+against temporary SQLite data, including the returned snapshot but excluding IPC,
+frontend rendering and real PTYs. Each tab carries a 1 KiB namespace payload.
+
+| Workspace               | Operation      | Full save  | Targeted | Ratio |
+| ----------------------- | -------------- | ---------- | -------- | ----- |
+| 2 sessions, 6 tabs      | Select session | 0.684 ms   | 0.052 ms | 13.2× |
+| 2 sessions, 6 tabs      | Select tab     | 0.573 ms   | 0.086 ms | 6.6×  |
+| 2 sessions, 6 tabs      | Rename tab     | 0.552 ms   | 0.055 ms | 10.1× |
+| 200 sessions, 2000 tabs | Select session | 127.114 ms | 4.205 ms | 30.2× |
+| 200 sessions, 2000 tabs | Select tab     | 128.711 ms | 4.159 ms | 31.0× |
+| 200 sessions, 2000 tabs | Rename tab     | 130.181 ms | 4.189 ms | 31.1× |
+
+These are observed means from one local run, not performance assertions or native
+UI latency guarantees. Returning a complete snapshot still scales with workspace
+size. Reproduce with:
+
+```bash
+mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --offline --bin ongleet-gui targeted_metadata_benchmark -- --ignored --nocapture
+```
+
+**Remaining work:** configuration/namespaces, opening state and structural changes
+still use full-snapshot saves. Extend targeted persistence to those operations
+without losing cross-entity atomicity or the closure recovery guarantees.
+
 **Finding:** `MetadataStore::save` in [`storage.rs`](../src-tauri/src/storage.rs)
 deletes and reinserts projects, sessions, tab definitions, openings, and archives
-for each saved snapshot. Even selecting a tab invokes persistence.
+for each saved snapshot. At review time, even selecting a tab used this path.
 
 **Impact:** the cost of a local change grows with total metadata volume, while
 the registry lock remains occupied. The full replacement is transactional;

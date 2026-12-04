@@ -139,6 +139,13 @@ Use native clipboard and Ghostty paste APIs. Validate selection mutations only o
   ownership after cancellation. Control socket work is capped at eight concurrent
   workers; excess requests return `busy` and shutdown joins all admitted workers.
 - Use Diesel models and queries in `storage/models.rs` and `storage/schema.rs` for metadata reads/writes. Keep raw SQL confined to historical migrations and SQLite pragmas.
+- Selection and rename/detail updates use `storage/updates.rs` to change one
+  owner row in an immediate transaction. Tab selection commits its split layout
+  and active tab together. Apply the same committed fields to live metadata and
+  `last_saved` only after successful commit; a later full-save rollback must not
+  undo these updates. No-op selections/renames skip writes. These paths preserve
+  unrelated namespaces, openings, archives and sequence counters. Structural,
+  configuration and lifecycle operations still use full-snapshot persistence.
 - Use transactional migrations in standard user-data SQLite; never reset a failed database. Store explicit overrides only, never inherited environment or credentials.
 - Merge inherited environment, project root `env`, then action overrides. Existing processes/configurations stay independent. Action definitions use the `actions` YAML schema; inherited plugin defaults use `plugin-settings.yaml`. Configuration lives outside project roots.
 - External commands launch explicitly, independently of tabs/PTYs. Reap bounded children, discard output and report failures. Preserve literal placeholders; shell context uses quoted reserved environment variables.

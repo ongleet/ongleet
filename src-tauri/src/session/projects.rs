@@ -51,10 +51,11 @@ impl SessionRegistry {
         if self.project(id)?.root_directory != root {
             validate_directory(&root)?;
         }
-        let group = self.projects.iter_mut().find(|g| g.id == id).unwrap();
-        group.name = name;
-        group.root_directory = root;
-        self.persist()
+        let group = self.project(id)?;
+        if group.name == name && group.root_directory == root {
+            return Ok(self.snapshot());
+        }
+        self.persist_update(crate::storage::MetadataUpdate::ProjectDetails { id, name, root })
     }
 
     pub fn fold_project(&mut self, id: u64, collapsed: bool) -> Result<Snapshot, String> {

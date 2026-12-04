@@ -34,6 +34,7 @@ impl Drop for Directory {
     }
 }
 
+mod persistence;
 mod projects;
 
 #[cfg(unix)]

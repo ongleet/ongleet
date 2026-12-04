@@ -6,6 +6,33 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-04, targeted session/tab selection and tab/session/project rename/detail
+updates passed 228 Rust tests across all targets. Two credential tests and the
+manual benchmark were ignored in that suite; the known legacy archive fixture
+was excluded (`duplicate column name: description`). Independent SQLite triggers
+verify that each operation updates one owner row without inserting/deleting
+workspace data. Failure injection covers read-only writes, deferred COMMIT
+failure, both split selections, reopening and preservation of targeted commits
+after a later failed full-snapshot save. Boundary/settings and formatting checks
+and frontend/native builds passed.
+
+The manually run development-build benchmark passed separately. For 200 sessions
+and 2,000 tabs carrying 1 KiB namespace payloads, twenty-change means were
+127–130 ms through the former full-save path versus 4.2 ms through targeted
+registry operations. Small-workspace means and reproduction instructions are in
+[backend improvements](BACKEND_IMPROVEMENTS.md#3-persist-local-changes-with-targeted-transactions--medium-priority).
+These temporary SQLite measurements include snapshot creation, exclude IPC and
+rendering, and are not native UI latency guarantees.
+
+Native Xvfb/WebKitGTK lifecycle with CLI and split checks passed fifteen selected
+scenarios with no cleanup survivors:
+`/tmp/terminal-lifecycle-validation-lm769ym2/report.json`. The split fixture now
+discovers background openings and explicitly selects the new tab, matching the
+documented focus-preservation behavior. Its prior automatic-selection assumption
+caused the initial run to fail before split checks; that harness cleaned up its
+test-owned processes. Split drag coverage dispatches WebKitGTK events; physical
+dragging, Wayland interaction and macOS/Windows remain unverified for this change.
+
 On 2026-12-04, shared cleanup reservations and bounded concurrent control workers
 passed 224 Rust tests across all targets. Two credential tests remained ignored
 and the known legacy archive fixture was excluded (`duplicate column name:

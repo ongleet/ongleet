@@ -1,4 +1,5 @@
 use super::{PluginTab, SessionRegistry, Snapshot, TabConfig};
+use crate::storage::MetadataUpdate;
 
 impl SessionRegistry {
     #[cfg(test)]
@@ -118,8 +119,19 @@ impl SessionRegistry {
         if !session.tabs.iter().find(|t| t.id == id).unwrap().is_open {
             return Err("Tab is not open".into());
         }
-        session.activate_layout_tab(id, false);
-        self.persist()
+        let mut selected = session.clone();
+        selected.activate_layout_tab(id, false);
+        selected.normalize_layout();
+        if session.selected_tab_id == selected.selected_tab_id
+            && session.plugin_data == selected.plugin_data
+        {
+            return Ok(self.snapshot());
+        }
+        self.persist_update(MetadataUpdate::TabSelection {
+            session_id: selected.id,
+            tab_id: id,
+            plugin_data: selected.plugin_data,
+        })
     }
 
     pub fn rename_tab(&mut self, id: u64, name: String) -> Result<Snapshot, String> {
@@ -128,8 +140,13 @@ impl SessionRegistry {
             return Err("Tab name is required".into());
         }
         let session = self.tab_session_mut(id)?;
-        session.tabs.iter_mut().find(|t| t.id == id).unwrap().name = name.into();
-        self.persist()
+        if session.tabs.iter().find(|t| t.id == id).unwrap().name == name {
+            return Ok(self.snapshot());
+        }
+        self.persist_update(MetadataUpdate::TabName {
+            id,
+            name: name.into(),
+        })
     }
 
     pub fn patch_plugin_config(

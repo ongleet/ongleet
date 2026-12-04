@@ -11,9 +11,11 @@ use std::sync::Mutex;
 
 mod models;
 mod schema;
+mod updates;
 use models::*;
 use schema::*;
 use std::{fs, path::Path};
+pub(crate) use updates::MetadataUpdate;
 
 #[derive(Clone)]
 pub struct Metadata {

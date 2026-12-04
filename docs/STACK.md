@@ -34,6 +34,13 @@ Diesel handles typed Rust queries over bundled SQLite. Historical SQL migrations
 keep `PRAGMA user_version` and use immediate transactions. The ORM leaves the
 schema unchanged. `rusqlite` is used only by tests as an independent SQLite reader.
 
+Session/tab selection and tab/session/project rename/detail updates write their
+owner row through typed Diesel updates. Active tab and split layout commit
+together; live metadata and the rollback baseline are patched after commit.
+No-op selections/renames skip writes. Other metadata operations retain the full
+transactional snapshot path. SQLite durability and the single-writer lock remain
+unchanged.
+
 SQLite stores stable IDs, definitions, openings, selections, order, explicit
 launch overrides and restart eligibility. Only previously running commands
 restart, as new processes. Window close and Quit share confirmation, plugin

@@ -1,8 +1,32 @@
 """Check split groups in WebKitGTK while retaining real terminal controllers."""
-def check(client, session, first, wait_for, mark):
+from collections.abc import Callable
+from typing import Any
+
+
+def check(
+    client: Any,
+    session: dict[str, Any],
+    first: int,
+    wait_for: Callable[..., Any],
+    mark: Callable[[str], None],
+) -> None:
+    """Exercise split navigation with explicit selection of background openings."""
+    known_tabs = [tab["id"] for tab in session["tabs"]]
     client.click('[aria-label="Session and tab menu"]')
     client.click("//details[@open]//button[@title='Open a new tab'][normalize-space()='Stream']", 'xpath')
-    second = wait_for(lambda: client.js("const id=Number(document.querySelector('.session-pane:not([hidden]) [role=tab][aria-selected=true]')?.id.slice(4));return id && id!==arguments[0] ? id : null", first), 'new terminal selected')
+    second = wait_for(
+        lambda: client.js(
+            "return [...document.querySelectorAll('.session-pane:not([hidden]) [role=tab][id^=tab-]')]"
+            ".map(tab=>Number(tab.id.slice(4))).find(id=>!arguments[0].includes(id)) || null",
+            known_tabs,
+        ),
+        'new terminal opening',
+    )
+    current = next(item for item in client.invoke('sessions')['sessions'] if item['id'] == session['id'])
+    assert current['selectedTabId'] == first, 'Opening a tab must preserve the active selection'
+    client.js("document.getElementById('tab-'+arguments[0]).click()", second)
+    wait_for(lambda: client.js("return document.querySelector('.session-pane:not([hidden]) [role=tab][aria-selected=true]')?.id==='tab-'+arguments[0]", second), 'explicit terminal selection')
+    mark('New terminal openings preserve focus; explicit selection activates the new terminal')
     wait_for(lambda: client.state(second), 'second split terminal')
     client.js("window.splitOriginal=document.getElementById('tab-panel-'+arguments[0]); document.getElementById('tab-'+arguments[0]).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:150,clientY:100}))", second)
     client.click("//div[@role='menu']//button[normalize-space()='Split Right']", 'xpath')
