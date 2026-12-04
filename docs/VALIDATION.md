@@ -6,6 +6,20 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-04, explicit closure consistency was verified with real Linux PTYs
+and SQLite failure injection. Stop, tab close/removal and session archive reject
+unconfirmed live-process termination and leave runtime resources intact if the
+stop-intent commit fails. Failed finalization retains stopped definitions across
+metadata reopening and allows explicit retry. A held plugin completion boundary
+verifies cleanup timeout and durable suppression of automatic restart after
+owner cleanup and reopening. This is not an abrupt-process-death test.
+
+The Rust suite passed 217 tests with two credential tests ignored and the existing
+`restores_legacy_codex_archive_with_new_wrapper_and_original_association` fixture
+excluded (`duplicate column name: description`). System boundary, Rust formatting
+and changed-document formatting checks passed. Native GUI/WebKitGTK interactions
+and macOS/Windows cleanup were not exercised for this change.
+
 On 2026-12-01, Diff sidebar automatic reveal was restored with its 180 ms
 scroll-idle debounce, ancestor expansion and viewport-bounded scrolling. Diff
 behavior checks, frontend build and formatting passed. The updated native

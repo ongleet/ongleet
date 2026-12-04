@@ -204,15 +204,46 @@ impl SessionRegistry {
         Ok(key)
     }
 
-    pub fn close_terminal_session(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
-        let tab = self.terminate_session(id, confirmed)?;
-        self.tab_session_mut(tab)?
-            .tabs
-            .iter_mut()
-            .find(|t| t.id == tab)
-            .unwrap()
-            .resume_on_start = false;
+    /// Commit explicit stop intent before any irreversible runtime cleanup.
+    /// Definitions stay available for retry if cleanup or final persistence fails.
+    pub(super) fn prepare_terminal_closure(
+        &mut self,
+        tabs: &[u64],
+        confirmed: bool,
+    ) -> Result<(), String> {
+        for tab in tabs {
+            self.tab_session_mut(*tab)?;
+            if let Some(terminal) = self.terminals.get_mut(tab) {
+                if matches!(terminal.status()?, Status::Running) && !confirmed {
+                    return Err(
+                        "Explicit confirmation is required to terminate session processes".into(),
+                    );
+                }
+            }
+        }
+        for tab in tabs {
+            self.tab_session_mut(*tab)?
+                .tabs
+                .iter_mut()
+                .find(|t| t.id == *tab)
+                .unwrap()
+                .resume_on_start = false;
+        }
+        // Even an already-stopped definition needs a writable metadata store
+        // before cancelling attachments/jobs or running an archive hook.
         self.persist()?;
+        Ok(())
+    }
+
+    pub fn close_terminal_session(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
+        let tab = self
+            .terminals
+            .iter()
+            .find(|(_, terminal)| terminal.id == id)
+            .map(|(tab, _)| *tab)
+            .ok_or("Session is unavailable")?;
+        self.prepare_terminal_closure(&[tab], confirmed)?;
+        self.terminate_session(id, confirmed)?;
         Ok(())
     }
 

@@ -1,5 +1,5 @@
 use crate::storage::{Metadata, MetadataStore};
-use crate::terminal_session::{Status, TerminalSession};
+use crate::terminal_session::TerminalSession;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
@@ -397,19 +397,8 @@ impl SessionRegistry {
             .iter()
             .filter_map(|tab| self.terminals.get(&tab.id).map(|s| s.id))
             .collect();
-        if !confirmed
-            && session_ids.iter().any(|id| {
-                self.terminals
-                    .values_mut()
-                    .find(|s| s.id == *id)
-                    .is_some_and(|s| matches!(s.status(), Ok(Status::Running)))
-            })
-        {
-            return Err(
-                "Explicit confirmation is required to terminate this session's terminal sessions"
-                    .into(),
-            );
-        }
+        let plugin_tabs: Vec<_> = self.sessions[index].tabs.iter().map(|t| t.id).collect();
+        self.prepare_terminal_closure(&plugin_tabs, confirmed)?;
         self.run_session_hook(
             &self.sessions[index],
             self.project(self.sessions[index].project_id)?,
@@ -418,7 +407,6 @@ impl SessionRegistry {
         for session in session_ids {
             self.terminate_session(session, confirmed)?;
         }
-        let plugin_tabs: Vec<_> = self.sessions[index].tabs.iter().map(|t| t.id).collect();
         self.cancel_plugin_jobs(&plugin_tabs)?;
         for id in &plugin_tabs {
             self.file_watches.remove(id);

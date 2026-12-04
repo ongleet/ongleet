@@ -241,7 +241,7 @@ impl SessionRegistry {
     }
 
     fn close_tab_state(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
-        self.tab_session_mut(id)?;
+        self.prepare_terminal_closure(&[id], confirmed)?;
         self.cancel_plugin_work(id)?;
         if let Some(session) = self.terminals.get(&id) {
             self.terminate_session(session.id, confirmed)?;

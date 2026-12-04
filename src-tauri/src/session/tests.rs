@@ -38,6 +38,169 @@ mod projects;
 
 #[cfg(unix)]
 #[test]
+fn interrupted_close_cleanup_keeps_durable_stop_intent() {
+    let data = Directory::new();
+    let mut registry = SessionRegistry::open(&data.0).unwrap();
+    registry
+        .create("Interrupted close".into(), data.path())
+        .unwrap();
+    let tab = registry.sessions[0].tabs[0].id;
+    let (channel, receive) = output();
+    let terminal = start_test(&mut registry, tab, data.path(), channel);
+    assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
+    // Hold the job completion boundary open to exercise an actual cleanup
+    // timeout, without spawning a deliberately uncooperative child process.
+    let job = std::sync::Arc::new(crate::plugins::Job::default());
+    registry.plugin_jobs.insert(tab, job.clone());
+    assert!(registry
+        .close_tab(tab, true)
+        .err()
+        .unwrap()
+        .contains("cleanup timed out"));
+    assert!(job.cancel.load(Ordering::Acquire));
+    assert!(matches!(
+        registry.terminals.get_mut(&tab).unwrap().status().unwrap(),
+        Status::Running
+    ));
+    assert!(registry.sessions[0].tabs[0].is_open);
+    assert!(!registry.sessions[0].tabs[0].resume_on_start);
+    // Dropping the owner cleans up the PTY; loading the interrupted transition
+    // must not restore its former automatic restart eligibility.
+    job.finished.store(true, Ordering::Release);
+    drop(registry);
+    let mut registry = SessionRegistry::open(&data.0).unwrap();
+    assert!(registry.sessions[0].tabs[0].is_open);
+    assert!(!registry.sessions[0].tabs[0].resume_on_start);
+    registry.close_tab(tab, false).unwrap();
+    assert!(!registry.sessions[0].tabs[0].is_open);
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_close_finalization_retains_stopped_definitions_for_retry() {
+    for operation in ["close-tab", "delete-tab", "close-session"] {
+        let data = Directory::new();
+        let mut registry = SessionRegistry::open(&data.0).unwrap();
+        registry
+            .create("Retry closure".into(), data.path())
+            .unwrap();
+        let session = registry.sessions[0].id;
+        let tab = registry.sessions[0].tabs[0].id;
+        let (channel, receive) = output();
+        let terminal = start_test(&mut registry, tab, data.path(), channel);
+        assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
+        let connection = rusqlite::Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
+        // The intent commit replaces a running opening. Reject the following
+        // transaction, which tries to replace the now-stopped opening.
+        connection
+            .execute_batch(
+                "CREATE TRIGGER reject_final_close BEFORE DELETE ON open_tabs
+             WHEN OLD.resume_on_start = 0
+             BEGIN SELECT RAISE(ABORT, 'injected close finalization failure'); END;",
+            )
+            .unwrap();
+        let result = match operation {
+            "close-tab" => registry.close_tab(tab, true),
+            "delete-tab" => registry.delete_tab(tab, true),
+            _ => registry.close(session, true),
+        };
+        assert!(result
+            .err()
+            .unwrap()
+            .contains("injected close finalization failure"));
+        assert!(!registry.terminals.contains_key(&tab), "{operation}");
+        assert!(registry.sessions[0].tabs[0].is_open);
+        assert!(!registry.sessions[0].tabs[0].resume_on_start);
+        assert!(registry.archives.is_empty());
+        drop(registry);
+        let mut registry = SessionRegistry::open(&data.0).unwrap();
+        assert!(registry.sessions[0].tabs[0].is_open);
+        assert!(!registry.sessions[0].tabs[0].resume_on_start);
+        connection
+            .execute_batch("DROP TRIGGER reject_final_close;")
+            .unwrap();
+        match operation {
+            "close-tab" => {
+                registry.close_tab(tab, false).unwrap();
+                assert!(!registry.sessions[0].tabs[0].is_open);
+            }
+            "delete-tab" => {
+                registry.delete_tab(tab, false).unwrap();
+                assert!(registry.sessions[0].tabs.is_empty());
+                assert_eq!(registry.archives.len(), 1);
+            }
+            _ => {
+                registry.close(session, false).unwrap();
+                assert!(registry.sessions.is_empty());
+                assert_eq!(registry.archives.len(), 1);
+            }
+        }
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn failed_close_intent_preserves_live_terminals_and_restart_metadata() {
+    for operation in ["stop", "close-tab", "delete-tab", "close-session"] {
+        let data = Directory::new();
+        let mut registry = SessionRegistry::open(&data.0).unwrap();
+        registry.create("Keep running".into(), data.path()).unwrap();
+        let session = registry.sessions[0].id;
+        let tab = registry.sessions[0].tabs[0].id;
+        let (channel, receive) = output();
+        let terminal = start_test(&mut registry, tab, data.path(), channel);
+        assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
+        registry
+            .sdk_attachments
+            .insert(tab, "keep-attachment".into());
+        let denied = match operation {
+            "stop" => registry.close_terminal_session(terminal, false),
+            "close-tab" => registry.close_tab(tab, false).map(|_| ()),
+            "delete-tab" => registry.delete_tab(tab, false).map(|_| ()),
+            _ => registry.close(session, false).map(|_| ()),
+        };
+        assert!(denied.unwrap_err().contains("confirmation"), "{operation}");
+        assert_eq!(registry.sdk_attachments[&tab], "keep-attachment");
+        assert!(
+            registry
+                .store
+                .as_ref()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+                .sessions[0]
+                .tabs[0]
+                .resume_on_start
+        );
+        registry.store.as_ref().unwrap().reject_writes();
+        let result = match operation {
+            "stop" => registry.close_terminal_session(terminal, true),
+            "close-tab" => registry.close_tab(tab, true).map(|_| ()),
+            "delete-tab" => registry.delete_tab(tab, true).map(|_| ()),
+            _ => registry.close(session, true).map(|_| ()),
+        };
+        assert!(result.is_err(), "{operation}");
+        assert!(registry.terminals.contains_key(&tab), "{operation}");
+        assert!(matches!(
+            registry.terminals.get_mut(&tab).unwrap().status().unwrap(),
+            Status::Running
+        ));
+        assert_eq!(registry.sdk_attachments[&tab], "keep-attachment");
+        assert!(registry.sessions[0].tabs[0].is_open);
+        assert!(registry.sessions[0].tabs[0].resume_on_start);
+        assert!(registry.archives.is_empty());
+        // Explicit fixture cleanup bypasses persistence, which remains read-only.
+        registry.terminate_session(terminal, true).unwrap();
+        drop(registry);
+        let restored = SessionRegistry::open(&data.0).unwrap();
+        assert!(restored.sessions[0].tabs[0].is_open);
+        assert!(restored.sessions[0].tabs[0].resume_on_start);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn codex_wrapper_receives_stable_context_and_records_from_a_contained_pty() {
     use std::os::unix::fs::PermissionsExt;
     let directory = Directory::new();

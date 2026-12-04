@@ -9,6 +9,20 @@ through `SystemServices`. Preserve those contracts throughout the changes below.
 
 ## 1. Make lifecycle failures consistent — high priority
 
+**Implemented on 2026-12-04:** explicit Stop, tab close/removal and session archive
+now check confirmation and commit `resume_on_start = false` before runtime
+cleanup. The existing opening and restart fields represent the intermediate
+state; no schema migration is required. If this commit fails, live resources are
+untouched. If cleanup or final persistence fails, definitions remain available
+for explicit retry, with automatic restart disabled. Startup retains that state
+rather than automatically finishing an interrupted close. Normal application
+shutdown still preserves eligible running commands for restart.
+
+Real Linux PTY tests cover rejected confirmation, rejected intent writes, rejected
+final writes, retry after reopening metadata, and interruption at the plugin
+cleanup boundary. These checks do not certify native desktop interactions or
+macOS/Windows cleanup behavior. The remaining items below are still proposals.
+
 **Finding:** `close_terminal_session` in
 [`core/pty/lifecycle.rs`](../src-tauri/src/core/pty/lifecycle.rs) stops and removes
 the process before persisting `resume_on_start = false`. If SQLite rejects the
