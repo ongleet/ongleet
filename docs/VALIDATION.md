@@ -6,6 +6,37 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-04, targeted plugin configuration and tab/session namespace writes
+passed 232 Rust tests across all targets. Two credential tests and the manual
+benchmark remained ignored in that suite; the known legacy archive fixture was
+excluded (`duplicate column name: description`). The benchmark passed separately.
+Independent SQLite audit triggers verify owner-only updates, with no workspace
+inserts/deletes. Tests cover equal-value revision increments, stale concurrent
+writers, failed writes/COMMIT, PR legacy-field consistency, reopening and retention
+of committed values after a later failed full-snapshot save.
+
+The extended development-build benchmark includes equivalent configuration
+validation and namespace revision/size checks on both paths. At 200 sessions and
+2,000 tabs, twenty-operation means were 128.697 → 6.168 ms for configuration,
+129.163 → 0.081 ms for tab namespaces and 127.227 → 0.097 ms for session namespaces.
+Namespace replies no longer clone a complete workspace snapshot. These temporary
+SQLite measurements exclude IPC, rendering and subsequent subscriber refreshes;
+they do not establish end-to-end UI or autosave latency.
+
+Three native Xvfb/WebKitGTK notebook checks passed autosave, stale CLI-write
+rejection, reload and archive/restore with no cleanup survivors:
+`/tmp/ongleet-diff-native-grp0tdlv/report.json`. Four private Wayland checks passed
+Files inheritance across projects/session/local settings, settings UI, scoped PR
+accounts and Quit/restart persistence, with fixture HTTP and an isolated temporary
+Secret Service. Report: `/tmp/ongleet-settings-native-jvx1ath5/report.json`; no
+cleanup survivors. The fixtures explicitly activate background/lazy tabs and the
+first PR tab hosting shared session settings, and wait for modal closure. Earlier
+fixture failures involved inactive attachments or hidden dialogs and were not
+counted as passes. Opening shared settings while its host tab remains hidden is
+still a separate UI issue. Physical Wayland input and macOS/Windows remain
+unverified. Boundary/settings/note checks, formatting and frontend/native builds
+passed.
+
 On 2026-12-04, targeted session/tab selection and tab/session/project rename/detail
 updates passed 228 Rust tests across all targets. Two credential tests and the
 manual benchmark were ignored in that suite; the known legacy archive fixture

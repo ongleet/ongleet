@@ -37,9 +37,12 @@ schema unchanged. `rusqlite` is used only by tests as an independent SQLite read
 Session/tab selection and tab/session/project rename/detail updates write their
 owner row through typed Diesel updates. Active tab and split layout commit
 together; live metadata and the rollback baseline are patched after commit.
-No-op selections/renames skip writes. Other metadata operations retain the full
-transactional snapshot path. SQLite durability and the single-writer lock remain
-unchanged.
+No-op selections/renames skip writes. Tab configuration and tab/session namespace
+replacements also update their owner row; session namespaces and the legacy PR
+column commit together. Namespace replies avoid full snapshot construction and
+retain revision/version/size checks. Structural and lifecycle metadata operations
+retain the full transactional snapshot path. SQLite durability and the
+single-writer lock remain unchanged.
 
 SQLite stores stable IDs, definitions, openings, selections, order, explicit
 launch overrides and restart eligibility. Only previously running commands

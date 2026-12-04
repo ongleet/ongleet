@@ -13,6 +13,20 @@ pub(crate) enum MetadataUpdate {
         id: u64,
         name: String,
     },
+    TabConfig {
+        id: u64,
+        version: u32,
+        config: serde_json::Value,
+    },
+    TabData {
+        id: u64,
+        plugin_data: PluginData,
+    },
+    SessionData {
+        id: u64,
+        plugin_data: PluginData,
+        pull_request: Option<crate::core::pull_request_compat::Association>,
+    },
     SessionDetails {
         id: u64,
         name: String,
@@ -60,6 +74,43 @@ impl MetadataStore {
                     MetadataUpdate::TabName { id, name } => {
                         diesel::update(tab_definitions::table.find(sql_id(*id)?))
                             .set(tab_definitions::name.eq(name))
+                            .execute(connection)?
+                    }
+                    MetadataUpdate::TabConfig {
+                        id,
+                        version,
+                        config,
+                    } => diesel::update(tab_definitions::table.find(sql_id(*id)?))
+                        .set(tab_definitions::config_json.eq(serde_json::to_string(
+                            &StoredConfig {
+                                version: *version,
+                                config: config.clone(),
+                            },
+                        )?))
+                        .execute(connection)?,
+                    MetadataUpdate::TabData { id, plugin_data } => {
+                        diesel::update(tab_definitions::table.find(sql_id(*id)?))
+                            .set(
+                                tab_definitions::plugin_data_json
+                                    .eq(serde_json::to_string(plugin_data)?),
+                            )
+                            .execute(connection)?
+                    }
+                    MetadataUpdate::SessionData {
+                        id,
+                        plugin_data,
+                        pull_request,
+                    } => {
+                        // Keep the legacy PR column consistent with its authoritative
+                        // namespace in the same statement and transaction.
+                        diesel::update(sessions::table.find(sql_id(*id)?))
+                            .set((
+                                sessions::plugin_data_json.eq(serde_json::to_string(plugin_data)?),
+                                sessions::pull_request_json.eq(pull_request
+                                    .as_ref()
+                                    .map(serde_json::to_string)
+                                    .transpose()?),
+                            ))
                             .execute(connection)?
                     }
                     MetadataUpdate::SessionDetails {
@@ -122,6 +173,39 @@ impl MetadataUpdate {
                     .find(|tab| tab.id == *id)
                     .expect("Validated tab ID");
                 tab.name = name.clone();
+            }
+            Self::TabConfig {
+                id,
+                version,
+                config,
+            } => {
+                let tab = sessions
+                    .iter_mut()
+                    .flat_map(|session| &mut session.tabs)
+                    .find(|tab| tab.id == *id)
+                    .expect("Validated tab ID");
+                tab.config_version = *version;
+                tab.config = config.clone();
+            }
+            Self::TabData { id, plugin_data } => {
+                let tab = sessions
+                    .iter_mut()
+                    .flat_map(|session| &mut session.tabs)
+                    .find(|tab| tab.id == *id)
+                    .expect("Validated tab ID");
+                tab.plugin_data = plugin_data.clone();
+            }
+            Self::SessionData {
+                id,
+                plugin_data,
+                pull_request,
+            } => {
+                let session = sessions
+                    .iter_mut()
+                    .find(|session| session.id == *id)
+                    .expect("Validated session ID");
+                session.plugin_data = plugin_data.clone();
+                session.pull_request = pull_request.clone();
             }
             Self::SessionDetails {
                 id,

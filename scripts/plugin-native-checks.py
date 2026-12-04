@@ -4,6 +4,7 @@ import os
 import subprocess
 import time
 from pathlib import Path
+from typing import Any
 
 
 def require_private_secret_service():
@@ -106,28 +107,51 @@ def after_quit(directory, pending_pid, pid_alive, mark):
     mark('Quit completed with an outstanding frontend HTTP fixture; native transport cancellation has separate Rust coverage')
 
 
-def open_pr_configuration(client, tab):
-    selector = 'dialog[open][aria-label="Shared session settings"]'
-    if client.js('return !!document.querySelector(arguments[0])', selector): return
+def open_pr_configuration(client: Any, tab: int) -> None:
+    """Open session-wide settings on the menu's first PR tab host."""
+    owner = next(session for session in client.invoke('sessions')['sessions']
+                 if any(candidate['id'] == tab for candidate in session['tabs']))
+    # The session menu associates shared settings with its first open PR tab.
+    tab = next(candidate['id'] for candidate in owner['tabs']
+               if candidate['isOpen'] and candidate['kind'] == 'pull-request')
+    selector = f'.session-pane:not([hidden]) .group-content:not([hidden]):has(#tab-panel-{tab}) dialog[open][aria-label="Shared session settings"]'
+    # A previous tab's modal can remain open inside its hidden group. Dismiss
+    # it before selecting a new target, then wait for the host selection update.
     client.js("document.querySelector('dialog[open] .dialog-actions button[type=button]')?.click()")
-    client.click(f'#tab-{tab}')
+    deadline = time.monotonic() + 10
+    while client.js('return !!document.querySelector("dialog[open]")'):
+        if time.monotonic() >= deadline:
+            raise AssertionError('Previous PR configuration dialog did not close')
+        time.sleep(0.05)
+    client.js("document.getElementById('tab-'+arguments[0]).click()", tab)
+    while not client.js("return document.querySelector('.session-pane:not([hidden]) [role=tab][aria-selected=true]')?.id==='tab-'+arguments[0]", tab):
+        if time.monotonic() >= deadline:
+            raise AssertionError('PR configuration target did not become active')
+        time.sleep(0.05)
     client.click('[aria-label="Session and tab menu"]')
     client.click("//details[@open]//button[normalize-space()='Pull request' and not(@title)]", 'xpath')
     deadline = time.monotonic() + 10
     while time.monotonic() < deadline:
-        if client.js("const el=document.querySelector('dialog[open] [aria-label=\"GitHub connection\"]'); return !!el && !el.textContent.includes('Loading GitHub connection…')"):
+        if client.js("const el=document.querySelector(arguments[0]+' [aria-label=\"GitHub connection\"]'); return !!el && !el.textContent.includes('Loading GitHub connection…')", selector):
             return
         time.sleep(0.05)
     raise AssertionError('GitHub connection settings did not finish loading')
 
 
-def close_pr_configuration(client):
-    client.click("//dialog[@open]//button[normalize-space()='Close']", 'xpath')
+def close_pr_configuration(client: Any) -> None:
+    """Wait for React to close the modal before opening another tab's settings."""
+    client.click("//div[contains(concat(' ',normalize-space(@class),' '),' group-content ') and not(@hidden) and not(ancestor::*[@hidden])]//dialog[@open]//button[normalize-space()='Close']", 'xpath')
+    deadline = time.monotonic() + 10
+    while time.monotonic() < deadline:
+        if not client.js("return !!document.querySelector('.session-pane:not([hidden]) .group-content:not([hidden]) dialog[open]')"):
+            return
+        time.sleep(0.05)
+    raise AssertionError('PR configuration dialog did not close')
 
 
-def pr_connection_text(client, tab):
+def pr_connection_text(client: Any, tab: int) -> str:
     open_pr_configuration(client, tab)
-    value = client.js('return (document.querySelector(arguments[0])?.textContent || "") + (document.querySelector("dialog[open]")?.textContent || "")', f'#tab-panel-{tab}') or ''
+    value = client.js('return (document.querySelector(arguments[0])?.textContent || "") + (document.querySelector(".session-pane:not([hidden]) .group-content:not([hidden]) dialog[open]")?.textContent || "")', f'#tab-panel-{tab}') or ''
     close_pr_configuration(client)
     return value
 

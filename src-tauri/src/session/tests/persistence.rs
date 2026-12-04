@@ -40,13 +40,7 @@ fn fixture() -> (Directory, SessionRegistry, u64, u64, u64, u64) {
     (data, registry, first, second, primary, secondary)
 }
 
-#[test]
-fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
-    let (data, mut registry, first, second, primary, secondary) = fixture();
-    let db = Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
-    let archive: String = db
-        .query_row("SELECT payload_json FROM archives", [], |row| row.get(0))
-        .unwrap();
+fn install_write_audit(db: &Connection) {
     db.execute_batch("CREATE TABLE write_audit (owner TEXT, id INTEGER);")
         .unwrap();
     for (table, key) in [
@@ -64,6 +58,16 @@ fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
              CREATE TRIGGER audit_{table} AFTER UPDATE ON {table} BEGIN INSERT INTO write_audit VALUES ('{table}', NEW.{key}); END;"
         )).unwrap();
     }
+}
+
+#[test]
+fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
+    let (data, mut registry, first, second, primary, secondary) = fixture();
+    let db = Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
+    let archive: String = db
+        .query_row("SELECT payload_json FROM archives", [], |row| row.get(0))
+        .unwrap();
+    install_write_audit(&db);
     let project = registry.sessions[0].project_id;
     let untouched = serde_json::to_value(&registry.sessions[1]).unwrap();
     registry.select(first).unwrap();
@@ -278,26 +282,71 @@ fn targeted_metadata_benchmark() {
         registry.store.as_mut().unwrap().save(&metadata).unwrap();
         drop(registry);
         let mut registry = SessionRegistry::open(&data.0).unwrap();
-        for operation in ["select-session", "select-tab", "rename-tab"] {
+        for operation in [
+            "select-session",
+            "select-tab",
+            "rename-tab",
+            "configure-tab",
+            "replace-tab-data",
+            "replace-session-data",
+        ] {
             let measure = |registry: &mut SessionRegistry, targeted: bool| {
                 let started = std::time::Instant::now();
                 for index in 0..ITERATIONS {
                     let id = if index % 2 == 0 { 2 } else { 1 };
+                    let name = format!("benchmark-{}", index % 2);
                     if targeted {
                         match operation {
-                            "select-session" => registry.select(id).unwrap(),
-                            "select-tab" => registry.select_tab(id).unwrap(),
-                            _ => registry
-                                .rename_tab(1, format!("benchmark-{}", index % 2))
-                                .unwrap(),
-                        };
+                            "select-session" => {
+                                registry.select(id).unwrap();
+                            }
+                            "select-tab" => {
+                                registry.select_tab(id).unwrap();
+                            }
+                            "rename-tab" => {
+                                registry.rename_tab(1, name).unwrap();
+                            }
+                            "configure-tab" => {
+                                let mut config = registry.sessions[0].tabs[0].config.clone();
+                                config["args"] = serde_json::json!([name]);
+                                registry.configure_plugin_tab(1, config).unwrap();
+                            }
+                            _ => {
+                                let tab = (operation == "replace-tab-data").then_some(1);
+                                let revision = registry
+                                    .read_plugin_data(1, tab, "benchmark")
+                                    .unwrap()
+                                    .map_or(0, |data| data.revision);
+                                registry.replace_plugin_data(1, tab, "benchmark", revision, 1,
+                                    serde_json::json!({"text": "x".repeat(1024), "counter":index % 2})).unwrap();
+                            }
+                        }
                     } else {
                         match operation {
                             "select-session" => registry.selected_id = Some(id),
                             "select-tab" => registry.sessions[0].activate_layout_tab(id, false),
+                            "rename-tab" => registry.sessions[0].tabs[0].name = name,
+                            "configure-tab" => {
+                                registry.ensure_tab_available(1).unwrap();
+                                let tab = &registry.sessions[0].tabs[0];
+                                let mut config = tab.config.clone();
+                                config["args"] = serde_json::json!([name]);
+                                crate::plugins::validate(&tab.kind, tab.config_version, &config)
+                                    .unwrap();
+                                registry.sessions[0].tabs[0].config = config;
+                            }
                             _ => {
-                                registry.sessions[0].tabs[0].name =
-                                    format!("benchmark-{}", index % 2)
+                                registry.ensure_session_available(1).unwrap();
+                                let data = if operation == "replace-tab-data" {
+                                    &mut registry.sessions[0].tabs[0].plugin_data
+                                } else {
+                                    &mut registry.sessions[0].plugin_data
+                                };
+                                let revision =
+                                    data.get("benchmark").map_or(0, |data| data.revision);
+                                let (_, replacement) = prepare_namespace_replacement(data, "benchmark", revision, 1,
+                                    serde_json::json!({"text":"x".repeat(1024), "counter":index % 2})).unwrap();
+                                *data = replacement;
                             }
                         }
                         registry.persist().unwrap();
@@ -311,4 +360,251 @@ fn targeted_metadata_benchmark() {
                 session_count * tabs_per_session, full * 1000.0, targeted * 1000.0, full / targeted);
         }
     }
+}
+
+#[test]
+fn config_and_namespace_updates_touch_only_owner_rows_and_preserve_legacy_pr() {
+    let (data, mut registry, first, _, primary, _) = fixture();
+    let db = Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
+    install_write_audit(&db);
+    let other = serde_json::to_value(&registry.sessions[1]).unwrap();
+    let archive: String = db
+        .query_row("SELECT payload_json FROM archives", [], |row| row.get(0))
+        .unwrap();
+    let mut config = registry.sessions[0].tabs[0].config.clone();
+    config["args"] = serde_json::json!(["literal; 日本語"]);
+    registry
+        .configure_plugin_tab(primary, config.clone())
+        .unwrap();
+    registry
+        .configure_plugin_tab(primary, config.clone())
+        .unwrap();
+    let draft = serde_json::json!({"text": "unsaved content"});
+    registry
+        .replace_plugin_data(first, Some(primary), "draft", 0, 3, draft.clone())
+        .unwrap();
+    registry
+        .replace_plugin_data(
+            first,
+            None,
+            "terminal.settings",
+            0,
+            1,
+            serde_json::json!({"theme":"dark"}),
+        )
+        .unwrap();
+    registry
+        .associate_session_pull_request(
+            first,
+            Some(crate::core::pull_request_compat::Association {
+                repository: "example/repo".into(),
+                number: 42,
+            }),
+        )
+        .unwrap();
+    let legacy: String = db
+        .query_row(
+            "SELECT pull_request_json FROM sessions WHERE id=?",
+            [first as i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&legacy).unwrap(),
+        serde_json::json!({"repository":"example/repo", "number":42})
+    );
+    // Equal namespace values still consume a revision; configuration no-ops do not.
+    let same = registry
+        .replace_plugin_data(first, Some(primary), "draft", 1, 3, draft)
+        .unwrap();
+    assert_eq!(same.revision, 2);
+    registry
+        .associate_session_pull_request(first, None)
+        .unwrap();
+    let legacy: Option<String> = db
+        .query_row(
+            "SELECT pull_request_json FROM sessions WHERE id=?",
+            [first as i64],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert!(legacy.is_none());
+    assert!(registry.sessions[0].pull_request.is_none());
+    assert_eq!(registry.sessions[0].plugin_data["pull-request"].revision, 2);
+    assert_eq!(
+        registry.sessions[0].plugin_data["opaque"].value,
+        serde_json::json!({"preserve":"unrelated payload"})
+    );
+    assert_eq!(serde_json::to_value(&registry.sessions[1]).unwrap(), other);
+    assert_eq!(
+        db.query_row("SELECT payload_json FROM archives", [], |row| row
+            .get::<_, String>(0))
+            .unwrap(),
+        archive
+    );
+    let writes: Vec<(String, i64)> = db
+        .prepare("SELECT owner,id FROM write_audit ORDER BY rowid")
+        .unwrap()
+        .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+        .unwrap()
+        .map(Result::unwrap)
+        .collect();
+    assert_eq!(
+        writes,
+        vec![
+            ("tab_definitions".into(), primary as i64),
+            ("tab_definitions".into(), primary as i64),
+            ("sessions".into(), first as i64),
+            ("sessions".into(), first as i64),
+            ("tab_definitions".into(), primary as i64),
+            ("sessions".into(), first as i64),
+        ]
+    );
+    let expected = serde_json::to_value(registry.snapshot()).unwrap();
+    assert_eq!(
+        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        expected
+    );
+    assert!(registry
+        .fold_project(registry.sessions[0].project_id, true)
+        .is_err());
+    assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
+    drop(registry);
+    assert_eq!(
+        serde_json::to_value(SessionRegistry::open(&data.0).unwrap().snapshot()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn failed_config_and_namespace_commits_preserve_values_and_revisions() {
+    let (data, mut registry, first, _, primary, _) = fixture();
+    let original = registry.sessions[0].tabs[0].config.clone();
+    let mut config = original.clone();
+    config["args"] = serde_json::json!(["rejected"]);
+    let expected = serde_json::to_value(registry.snapshot()).unwrap();
+    registry.store.as_ref().unwrap().reject_writes();
+    registry.configure_plugin_tab(primary, original).unwrap();
+    assert!(registry.configure_plugin_tab(primary, config).is_err());
+    assert!(registry
+        .replace_plugin_data(
+            first,
+            Some(primary),
+            "draft",
+            0,
+            1,
+            serde_json::json!({"text":"rejected"})
+        )
+        .is_err());
+    assert!(registry
+        .replace_plugin_data(
+            first,
+            None,
+            "opaque",
+            1,
+            7,
+            serde_json::json!({"preserve":"rejected"})
+        )
+        .is_err());
+    assert!(registry
+        .associate_session_pull_request(
+            first,
+            Some(crate::core::pull_request_compat::Association {
+                repository: "example/repo".into(),
+                number: 7,
+            })
+        )
+        .is_err());
+    assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
+    drop(registry);
+    assert_eq!(
+        serde_json::to_value(SessionRegistry::open(&data.0).unwrap().snapshot()).unwrap(),
+        expected
+    );
+}
+
+#[test]
+fn namespace_commit_failure_rolls_back_pr_compatibility_and_remains_retryable() {
+    let (data, mut registry, first, _, _, _) = fixture();
+    let db = Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
+    db.execute_batch(
+        "CREATE TRIGGER reject_namespace AFTER UPDATE OF plugin_data_json ON sessions
+        BEGIN UPDATE app_state SET selected_session_id=999999; END;",
+    )
+    .unwrap();
+    let expected = serde_json::to_value(registry.snapshot()).unwrap();
+    let value = serde_json::json!({"repository":"example/repo", "number":9});
+    assert!(registry
+        .replace_plugin_data(first, None, "pull-request", 0, 1, value.clone())
+        .is_err());
+    assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
+    assert_eq!(
+        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        expected
+    );
+    db.execute_batch("DROP TRIGGER reject_namespace;").unwrap();
+    let saved = registry
+        .replace_plugin_data(first, None, "pull-request", 0, 1, value)
+        .unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(
+        registry
+            .store
+            .as_ref()
+            .unwrap()
+            .load()
+            .unwrap()
+            .snapshot
+            .sessions[0]
+            .pull_request
+            .as_ref()
+            .unwrap()
+            .number,
+        9
+    );
+}
+
+#[test]
+fn concurrent_namespace_writers_cannot_overwrite_the_committed_revision() {
+    let (data, registry, first, _, primary, _) = fixture();
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(registry));
+    let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+    let workers: Vec<_> = ["first", "second"]
+        .into_iter()
+        .map(|text| {
+            let shared = shared.clone();
+            let barrier = barrier.clone();
+            std::thread::spawn(move || {
+                barrier.wait();
+                shared.lock().unwrap().replace_plugin_data(
+                    first,
+                    Some(primary),
+                    "draft",
+                    0,
+                    1,
+                    serde_json::json!({"text":text}),
+                )
+            })
+        })
+        .collect();
+    let outcomes: Vec<_> = workers
+        .into_iter()
+        .map(|worker| worker.join().unwrap())
+        .collect();
+    assert_eq!(outcomes.iter().filter(|result| result.is_ok()).count(), 1);
+    assert!(outcomes
+        .iter()
+        .find_map(|result| result.as_ref().err())
+        .unwrap()
+        .contains("revision_conflict"));
+    let committed = outcomes.into_iter().find_map(Result::ok).unwrap();
+    drop(shared);
+    let restored = SessionRegistry::open(&data.0).unwrap();
+    assert_eq!(
+        restored
+            .read_plugin_data(first, Some(primary), "draft")
+            .unwrap()
+            .unwrap(),
+        &committed
+    );
 }

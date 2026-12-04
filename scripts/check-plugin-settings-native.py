@@ -9,6 +9,7 @@ import signal
 import socket
 import subprocess
 import tempfile
+from typing import Any
 
 
 def module(name, filename):
@@ -73,15 +74,30 @@ def run(application):
                 client.request('POST', '/refresh', {})
                 native.wait_for(lambda: client.js('return !!window.__sdkValidation'), 'reloaded bridge')
                 client.js('window.__prFixture.enable()')
-            def sdk(tab, service, method, *args):
+            def activate(session: int, tab: int) -> None:
+                client.invoke('select_session', {'id':session})
+                client.invoke('select_tab', {'id':tab})
+                reload()
+            def sdk(tab: int, service: str, method: str, *args: Any) -> Any:
+                # Restored Files attachments are lazy until first activation.
+                if not client.js('return window.__sdkValidation?.ready(arguments[0])', tab):
+                    owner = next(item for item in client.invoke('sessions')['sessions']
+                                 if any(candidate['id'] == tab for candidate in item['tabs']))
+                    activate(owner['id'], tab)
                 native.wait_for(lambda: client.js('return window.__sdkValidation?.ready(arguments[0])', tab), 'attachment')
                 return plugins.sdk(client, tab, service, method, *args)
             def replace(tab, scope, value):
                 previous = sdk(tab, 'storage', 'read', scope)
                 return sdk(tab, 'storage', 'replace', scope, previous['revision'] if previous else 0, 1, value)
-            def new_tab(session, action):
+            def new_tab(session: int, action: str) -> int:
+                before = next(item for item in client.invoke('sessions')['sessions'] if item['id'] == session)
+                known = {tab['id'] for tab in before['tabs']}
                 state = client.invoke('create_tab', {'sessionId':session, 'actionId': action})
-                tab = next(s for s in state['sessions'] if s['id']==session)['selectedTabId']
+                owner = next(item for item in state['sessions'] if item['id'] == session)
+                tab = next(tab['id'] for tab in owner['tabs'] if tab['id'] not in known)
+                # Openings preserve focus; activate the fixture explicitly.
+                client.invoke('select_session', {'id': session})
+                client.invoke('select_tab', {'id': tab})
                 reload()
                 return tab
             start()
@@ -96,10 +112,6 @@ def run(application):
             a = new_tab(sessions[0], 'files')
             b = new_tab(sessions[0], 'files')
             c = new_tab(sessions[1], 'files')
-            def activate(session, tab):
-                client.invoke('select_session', {'id':session})
-                client.invoke('select_tab', {'id':tab})
-                reload()
             def has_hidden(tab):
                 return client.js('return !!Array.from(document.querySelectorAll(arguments[0]+" .file-list button")).find(el=>el.textContent.includes(".hidden"))', f'#tab-panel-{tab}')
             activate(sessions[0], a)

@@ -2,9 +2,16 @@
 import base64
 import json
 import subprocess
+from collections.abc import Callable
+from pathlib import Path
+from typing import Any
 
 
-def check(client, native, directory, env, session, mark, cli):
+def check(
+    client: Any, native: Any, directory: Path, env: dict[str, str],
+    session: dict[str, Any], mark: Callable[[str], None], cli: Path,
+) -> None:
+    """Verify notebook autosave, revisions and archive restoration natively."""
     def command(*args, error=None):
         result = subprocess.run([str(cli), '--json', *map(str, args)], env=env,
                                 text=True, capture_output=True, timeout=12)
@@ -15,7 +22,10 @@ def check(client, native, directory, env, session, mark, cli):
         assert response['ok'], response
         return response['data']
     created = command('tab', 'create', '--session', session['id'], '--action', 'note')
-    tab = next(s for s in created['sessions'] if s['id'] == session['id'])['selectedTabId']
+    owner = next(item for item in created['sessions'] if item['id'] == session['id'])
+    known = {tab['id'] for tab in session['tabs']}
+    tab = next(tab['id'] for tab in owner['tabs'] if tab['id'] not in known)
+    command('tab', 'select', tab)
     def state(args=None):
         return command('tab', 'state', tab, '--args', json.dumps(args or {}))['state']
     def ready():

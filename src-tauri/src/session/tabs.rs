@@ -180,13 +180,15 @@ impl SessionRegistry {
             .find(|t| t.id == id)
             .unwrap();
         crate::plugins::validate(&tab.kind, tab.config_version, &config)?;
-        self.tab_session_mut(id)?
-            .tabs
-            .iter_mut()
-            .find(|t| t.id == id)
-            .unwrap()
-            .config = config;
-        self.persist()
+        if tab.config == config {
+            return Ok(self.snapshot());
+        }
+        let version = tab.config_version;
+        self.persist_update(MetadataUpdate::TabConfig {
+            id,
+            version,
+            config,
+        })
     }
 
     pub fn reorder_tab(&mut self, id: u64, position: usize) -> Result<Snapshot, String> {

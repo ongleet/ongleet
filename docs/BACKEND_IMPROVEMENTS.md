@@ -134,9 +134,40 @@ size. Reproduce with:
 mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --offline --bin ongleet-gui targeted_metadata_benchmark -- --ignored --nocapture
 ```
 
-**Remaining work:** configuration/namespaces, opening state and structural changes
-still use full-snapshot saves. Extend targeted persistence to those operations
-without losing cross-entity atomicity or the closure recovery guarantees.
+**Plugin configuration and namespaces implemented on 2026-12-04:** tab
+configuration and tab/session namespace replacements now update their owner row.
+This includes session plugin settings and host-owned tags routed through the
+namespace API. Global defaults retain their existing YAML storage. Session data
+and the derived legacy PR column commit together. Namespace revisions, version
+checks, owner size limits and cancellation reservations remain enforced; equal
+namespace values still advance revisions. Unchanged valid configurations skip
+writes.
+
+Namespace commits return the saved namespace without constructing a complete
+workspace snapshot. SDK authorization and cancellation target discovery borrow
+the owning session instead of cloning all sessions. The rollback baseline is
+patched only after commit, as with selection/rename changes.
+
+An additional run extends the manual benchmark with equivalent configuration
+validation and namespace revision/size checks on both paths:
+
+| Workspace               | Operation         | Full save  | Targeted | Ratio   |
+| ----------------------- | ----------------- | ---------- | -------- | ------- |
+| 2 sessions, 6 tabs      | Configure tab     | 1.899 ms   | 1.544 ms | 1.2×    |
+| 2 sessions, 6 tabs      | Tab namespace     | 0.429 ms   | 0.061 ms | 7.0×    |
+| 2 sessions, 6 tabs      | Session namespace | 0.436 ms   | 0.080 ms | 5.5×    |
+| 200 sessions, 2000 tabs | Configure tab     | 128.697 ms | 6.168 ms | 20.9×   |
+| 200 sessions, 2000 tabs | Tab namespace     | 129.163 ms | 0.081 ms | 1596.1× |
+| 200 sessions, 2000 tabs | Session namespace | 127.227 ms | 0.097 ms | 1312.1× |
+
+The namespace measurements exclude subsequent event subscribers that may fetch
+their own snapshots. These observations do not measure end-to-end autosave or UI
+latency. Independent SQLite audit, failed commit and concurrent revision tests
+verify preservation of unrelated owner data and PR compatibility fields.
+
+**Remaining work:** opening state and structural changes still use full-snapshot
+saves. Extend targeted persistence without losing cross-entity atomicity or the
+closure recovery guarantees.
 
 **Finding:** `MetadataStore::save` in [`storage.rs`](../src-tauri/src/storage.rs)
 deletes and reinserts projects, sessions, tab definitions, openings, and archives

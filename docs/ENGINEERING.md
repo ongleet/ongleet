@@ -144,8 +144,16 @@ Use native clipboard and Ghostty paste APIs. Validate selection mutations only o
   and active tab together. Apply the same committed fields to live metadata and
   `last_saved` only after successful commit; a later full-save rollback must not
   undo these updates. No-op selections/renames skip writes. These paths preserve
-  unrelated namespaces, openings, archives and sequence counters. Structural,
-  configuration and lifecycle operations still use full-snapshot persistence.
+  unrelated namespaces, openings, archives and sequence counters.
+- Plugin configuration and tab/session namespace replacements also update one
+  owner row. Session namespace data and the derived legacy PR association commit
+  together. Revision/version/size checks happen before the write and are repeated
+  after cancellation where needed. Equal namespace values still advance revisions;
+  unchanged valid configurations skip writes. Commit helpers patch live metadata
+  and `last_saved` without constructing a whole-workspace snapshot for namespace
+  replies. SDK authorization and cancellation discovery borrow the owning session.
+  Global defaults remain in YAML; structural and lifecycle operations retain
+  full-snapshot persistence.
 - Use transactional migrations in standard user-data SQLite; never reset a failed database. Store explicit overrides only, never inherited environment or credentials.
 - Merge inherited environment, project root `env`, then action overrides. Existing processes/configurations stay independent. Action definitions use the `actions` YAML schema; inherited plugin defaults use `plugin-settings.yaml`. Configuration lives outside project roots.
 - External commands launch explicitly, independently of tabs/PTYs. Reap bounded children, discard output and report failures. Preserve literal placeholders; shell context uses quoted reserved environment variables.

@@ -270,13 +270,10 @@ pub async fn sdk_request(
         }) {
             return Err("Required core capability unavailable".to_string().into());
         }
-        let session = guard
-            .snapshot()
-            .sessions
-            .into_iter()
-            .find(|s| s.tabs.iter().any(|t| t.id == id))
-            .ok_or_else(|| SdkError::from("Session unavailable".to_string()))?;
-        (session.id, tab.kind.clone())
+        (
+            guard.tab_session(id).map_err(SdkError::from)?.id,
+            tab.kind.clone(),
+        )
     };
     match &request {
         Request::EnvironmentGet { name } => {
@@ -448,12 +445,12 @@ pub async fn sdk_request(
                     return Err("Frontend attachment unavailable".into());
                 }
                 guard.open_plugin_tab(id)?;
+                if guard.tab_session(id)?.id != session_id { return Err("Session unavailable: tab owner changed".into()); }
                 let tabs = match &request {
                     Request::Cancel => vec![id],
                     Request::ReplaceData { scope: Scope::Session, revision, version, value } => {
                         guard.validate_session_replacement(session_id, &plugin, *revision, *version, value)?;
-                        guard.snapshot().sessions.into_iter().find(|session| session.id == session_id)
-                            .ok_or("Session unavailable")?.tabs.into_iter().filter(|tab| tab.kind == plugin).map(|tab| tab.id).collect()
+                        guard.tab_session(id)?.tabs.iter().filter(|tab| tab.kind == plugin).map(|tab| tab.id).collect()
                     }
                     _ => vec![],
                 };
@@ -463,6 +460,7 @@ pub async fn sdk_request(
                 return Err("Frontend attachment unavailable".into());
             }
             guard.open_plugin_tab(id)?;
+            if guard.tab_session(id)?.id != session_id { return Err("Session unavailable: tab owner changed".into()); }
             let json = match request {
                 Request::SearchFiles { .. }
                 | Request::EnvironmentGet { .. }
@@ -625,8 +623,7 @@ pub async fn sdk_request(
                     value,
                 } => {
                     if matches!(scope, Scope::Session) {
-                        let tabs = guard.snapshot().sessions.into_iter().find(|session| session.id == session_id)
-                            .ok_or("Session unavailable")?.tabs.into_iter().filter(|tab| tab.kind == plugin).map(|tab| tab.id).collect::<Vec<_>>();
+                        let tabs = guard.tab_session(id)?.tabs.iter().filter(|tab| tab.kind == plugin).map(|tab| tab.id).collect::<Vec<_>>();
                         guard.cancel_plugin_jobs(&tabs)?;
                     }
                     let namespace: Namespace = guard.replace_plugin_data(

@@ -193,6 +193,11 @@ impl SessionRegistry {
     }
 
     fn persist_update(&mut self, update: MetadataUpdate) -> Result<Snapshot, String> {
+        self.commit_metadata_update(update)?;
+        Ok(self.snapshot())
+    }
+
+    fn commit_metadata_update(&mut self, update: MetadataUpdate) -> Result<(), String> {
         if let Some(store) = &mut self.store {
             store.update(&update)?;
         }
@@ -210,7 +215,7 @@ impl SessionRegistry {
                 &mut saved.snapshot.selected_id,
             );
         }
-        Ok(self.snapshot())
+        Ok(())
     }
 
     pub fn snapshot(&self) -> Snapshot {
@@ -497,6 +502,15 @@ impl SessionRegistry {
             .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
             .ok_or("Tab is unavailable".into())
     }
+
+    /// Borrow the owner for SDK authorization without cloning a workspace snapshot.
+    pub(crate) fn tab_session(&self, tab_id: u64) -> Result<&Session, String> {
+        self.ensure_tab_available(tab_id)?;
+        self.sessions
+            .iter()
+            .find(|session| session.tabs.iter().any(|tab| tab.id == tab_id))
+            .ok_or("Tab is unavailable".into())
+    }
 }
 
 fn valid_name(name: String) -> Result<String, String> {
@@ -621,38 +635,13 @@ impl SessionRegistry {
         value: &serde_json::Value,
     ) -> Result<(), String> {
         self.ensure_session_available(session_id)?;
-        if version == 0 {
-            return Err("Invalid namespace version".into());
-        }
-        let session = self
+        let data = &self
             .sessions
             .iter()
             .find(|session| session.id == session_id)
-            .ok_or("Session unavailable")?;
-        if session
-            .plugin_data
-            .get(plugin)
-            .map_or(0, |data| data.revision)
-            != expected
-        {
-            return Err("revision_conflict: Plugin data changed; reload before saving".into());
-        }
-        let mut replacement = session.plugin_data.clone();
-        replacement.insert(
-            plugin.into(),
-            Namespace {
-                version,
-                revision: expected.checked_add(1).ok_or("Revision overflow")?,
-                value: value.clone(),
-            },
-        );
-        if serde_json::to_vec(&replacement)
-            .map_err(|e| e.to_string())?
-            .len()
-            > 65_536
-        {
-            return Err("Plugin data exceeds owner's 64 KiB limit".into());
-        }
+            .ok_or("Session unavailable")?
+            .plugin_data;
+        prepare_namespace_replacement(data, plugin, expected, version, value.clone())?;
         Ok(())
     }
 
@@ -695,47 +684,72 @@ impl SessionRegistry {
         }
         let session = self
             .sessions
-            .iter_mut()
-            .find(|s| s.id == session_id)
+            .iter()
+            .find(|session| session.id == session_id)
             .ok_or("Session is unavailable")?;
         let data = if let Some(id) = tab_id {
-            &mut session
+            &session
                 .tabs
-                .iter_mut()
-                .find(|t| t.id == id && t.is_open)
+                .iter()
+                .find(|tab| tab.id == id && tab.is_open)
                 .ok_or("Open tab is unavailable")?
                 .plugin_data
         } else {
-            &mut session.plugin_data
+            &session.plugin_data
         };
-        if data.get(plugin).map_or(0, |n| n.revision) != expected {
-            return Err("revision_conflict: Plugin data changed; reload before saving".into());
-        }
-        let namespace = Namespace {
-            version,
-            revision: expected.checked_add(1).ok_or("Revision overflow")?,
-            value,
-        };
-        let mut replacement = data.clone();
-        replacement.insert(plugin.into(), namespace.clone());
-        if serde_json::to_vec(&replacement)
-            .map_err(|e| e.to_string())?
-            .len()
-            > 65_536
-        {
-            return Err("Plugin data exceeds owner's 64 KiB limit".into());
-        }
-        *data = replacement;
-        if tab_id.is_none() {
-            // Legacy response field is derived, never the source of truth.
-            session.pull_request = session
-                .plugin_data
+        let (namespace, replacement) =
+            prepare_namespace_replacement(data, plugin, expected, version, value)?;
+        let update = if let Some(id) = tab_id {
+            MetadataUpdate::TabData {
+                id,
+                plugin_data: replacement,
+            }
+        } else {
+            let pull_request = replacement
                 .get("pull-request")
-                .and_then(|n| serde_json::from_value(n.value.clone()).ok());
-        }
-        self.persist()?;
+                .and_then(|namespace| serde_json::from_value(namespace.value.clone()).ok());
+            MetadataUpdate::SessionData {
+                id: session_id,
+                plugin_data: replacement,
+                pull_request,
+            }
+        };
+        // Namespace callers only need the committed revision, not a cloned
+        // snapshot of every session and tab for each autosave.
+        self.commit_metadata_update(update)?;
         Ok(namespace)
     }
+}
+
+/// Validate a proposed owner payload without mutating live state or revisions.
+fn prepare_namespace_replacement(
+    data: &PluginData,
+    plugin: &str,
+    expected: u64,
+    version: u32,
+    value: serde_json::Value,
+) -> Result<(Namespace, PluginData), String> {
+    if version == 0 {
+        return Err("Invalid namespace version".into());
+    }
+    if data.get(plugin).map_or(0, |namespace| namespace.revision) != expected {
+        return Err("revision_conflict: Plugin data changed; reload before saving".into());
+    }
+    let namespace = Namespace {
+        version,
+        revision: expected.checked_add(1).ok_or("Revision overflow")?,
+        value,
+    };
+    let mut replacement = data.clone();
+    replacement.insert(plugin.into(), namespace.clone());
+    if serde_json::to_vec(&replacement)
+        .map_err(|error| error.to_string())?
+        .len()
+        > 65_536
+    {
+        return Err("Plugin data exceeds owner's 64 KiB limit".into());
+    }
+    Ok((namespace, replacement))
 }
 
 /// Host-owned metadata, stored alongside namespaces for archive compatibility.
