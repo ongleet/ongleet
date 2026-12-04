@@ -323,10 +323,7 @@ async fn close_tab(
 ) -> Result<Snapshot, String> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .close_tab(id, confirmed)
+        session::cleanup::close_tab(&registry, id, confirmed, false)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -349,10 +346,7 @@ async fn archive_tab(
 ) -> Result<Snapshot, String> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .delete_tab(id, confirmed)
+        session::cleanup::close_tab(&registry, id, confirmed, true)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -479,10 +473,7 @@ async fn close_session(
 ) -> Result<Snapshot, String> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .close(id, confirmed)
+        session::cleanup::close_session(&registry, id, confirmed)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -491,14 +482,9 @@ async fn close_session(
 #[tauri::command]
 async fn shutdown(state: State<'_, AppRegistry>, confirmed: bool) -> Result<(), String> {
     let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .shutdown(confirmed)
-    })
-    .await
-    .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || session::cleanup::shutdown(&registry, confirmed))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(serde::Serialize)]
@@ -542,14 +528,9 @@ async fn finish_quit(
     registry: Arc<Mutex<SessionRegistry>>,
     confirmed: bool,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .shutdown(confirmed)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || session::cleanup::shutdown(&registry, confirmed))
+        .await
+        .map_err(|e| e.to_string())??;
     let lifecycle = app.state::<Lifecycle>();
     lifecycle.quitting.store(true, Ordering::Release);
     app.exit(0);
@@ -798,9 +779,7 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             if let tauri::RunEvent::Exit = event {
                 app.state::<window_state::WindowState>().save();
                 app.state::<instance::Instance>().stop();
-                if let Ok(mut session) = app.state::<AppRegistry>().0.lock() {
-                    let _ = session.shutdown(true);
-                }
+                let _ = session::cleanup::shutdown(&app.state::<AppRegistry>().0, true);
             }
         });
     Ok(())

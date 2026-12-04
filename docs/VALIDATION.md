@@ -6,6 +6,26 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-04, shared cleanup reservations and bounded concurrent control workers
+passed 224 Rust tests across all targets. Two credential tests remained ignored
+and the known legacy archive fixture was excluded (`duplicate column name:
+description`). Tests cover unrelated updates during cancellation, conflicting
+reattach/detach/close, timeout/retry, shutdown ownership, control worker bounds,
+real PTY closure with a blocked archive hook, concurrent archive IDs and retained
+restart eligibility after Quit. System/plugin boundary, SDK settings, formatting
+and frontend/native builds passed.
+
+The final native Xvfb lifecycle run passed all ten selected GUI/CLI scenarios,
+including confirmed cleanup, cancellation, restart/history, and CLI errors.
+Report: `/tmp/terminal-lifecycle-validation-5j_3go4c/report.json`; no cleanup
+survivors were reported. A separate isolated native run held an archive hook
+open while another CLI connection read status and renamed an unrelated session;
+both calls completed before the hook was released (66 ms combined in that run).
+Report: `/tmp/ongleet-cleanup-cli-mp50lx8s/report.json`. That check verified orderly
+application exit, without independently enumerating descendant survivors.
+These finite checks do not certify Wayland interaction, macOS/Windows cleanup,
+general UI latency or elimination of all registry-held filesystem work.
+
 On 2026-12-04, explicit closure consistency was verified with real Linux PTYs
 and SQLite failure injection. Stop, tab close/removal and session archive reject
 unconfirmed live-process termination and leave runtime resources intact if the

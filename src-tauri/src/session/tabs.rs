@@ -64,6 +64,7 @@ impl SessionRegistry {
         config_version: u32,
         config: serde_json::Value,
     ) -> Result<Snapshot, String> {
+        self.ensure_session_available(session_id)?;
         let name = name.trim().to_owned();
         if name.is_empty() {
             return Err("Tab name is required".into());
@@ -211,37 +212,68 @@ impl SessionRegistry {
         self.persist()
     }
 
+    #[cfg(test)]
     pub fn delete_tab(&mut self, id: u64, confirmed: bool) -> Result<Snapshot, String> {
-        self.run_archive_maintenance();
-        let mut parent = self.tab_session_mut(id)?.clone();
-        let mut tab = parent.tabs.iter().find(|tab| tab.id == id).unwrap().clone();
-        self.capture_restart_flags(std::slice::from_mut(&mut tab));
-        tab.plugin_data.remove(super::TAB_TAG_NAMESPACE);
-        let project = self.project(parent.project_id)?.clone();
-        parent.tabs.clear();
-        parent.selected_tab_id = None;
-        let archive = self.prepare_archive(super::archives::ArchivedItem::Tab {
-            session: parent,
-            project,
-            tab,
-        })?;
+        let item = self.prepare_tab_closure(id, confirmed, true)?;
+        self.finish_tab_closure(id, confirmed, item)
+    }
+
+    #[cfg(test)]
+    pub fn close_tab(&mut self, id: u64, confirmed: bool) -> Result<Snapshot, String> {
+        let item = self.prepare_tab_closure(id, confirmed, false)?;
+        self.finish_tab_closure(id, confirmed, item)
+    }
+
+    pub(super) fn prepare_tab_closure(
+        &mut self,
+        id: u64,
+        confirmed: bool,
+        archive: bool,
+    ) -> Result<Option<super::archives::ArchivedItem>, String> {
+        self.ensure_tab_available(id)?;
+        let item = if archive {
+            self.run_archive_maintenance();
+            let mut parent = self.tab_session_mut(id)?.clone();
+            let mut tab = parent.tabs.iter().find(|tab| tab.id == id).unwrap().clone();
+            self.capture_restart_flags(std::slice::from_mut(&mut tab));
+            tab.plugin_data.remove(super::TAB_TAG_NAMESPACE);
+            let project = self.project(parent.project_id)?.clone();
+            parent.tabs.clear();
+            parent.selected_tab_id = None;
+            Some(super::archives::ArchivedItem::Tab {
+                session: parent,
+                project,
+                tab,
+            })
+        } else {
+            None
+        };
+        self.prepare_terminal_closure(&[id], confirmed)?;
+        Ok(item)
+    }
+
+    pub(super) fn finish_tab_closure(
+        &mut self,
+        id: u64,
+        confirmed: bool,
+        item: Option<super::archives::ArchivedItem>,
+    ) -> Result<Snapshot, String> {
+        // Allocate the archive ID only at finalization: another session may
+        // have been archived while this tab's workers were being cancelled.
+        let archive = item.map(|item| self.prepare_archive(item)).transpose()?;
         self.close_tab_state(id, confirmed)?;
-        self.record_archive(archive);
-        let session = self.tab_session_mut(id)?;
-        session.tabs.retain(|tab| tab.id != id);
-        for (order, tab) in session.tabs.iter_mut().enumerate() {
-            tab.display_order = order;
+        if let Some(archive) = archive {
+            self.record_archive(archive);
+            let session = self.tab_session_mut(id)?;
+            session.tabs.retain(|tab| tab.id != id);
+            for (order, tab) in session.tabs.iter_mut().enumerate() {
+                tab.display_order = order;
+            }
         }
         self.persist()
     }
 
-    pub fn close_tab(&mut self, id: u64, confirmed: bool) -> Result<Snapshot, String> {
-        self.close_tab_state(id, confirmed)?;
-        self.persist()
-    }
-
     fn close_tab_state(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
-        self.prepare_terminal_closure(&[id], confirmed)?;
         self.cancel_plugin_work(id)?;
         if let Some(session) = self.terminals.get(&id) {
             self.terminate_session(session.id, confirmed)?;
@@ -277,6 +309,7 @@ impl SessionRegistry {
         Ok(tab)
     }
     pub fn open_plugin_tab(&self, id: u64) -> Result<&PluginTab, String> {
+        self.ensure_tab_available(id)?;
         let tab = self
             .sessions
             .iter()

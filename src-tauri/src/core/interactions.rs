@@ -197,6 +197,7 @@ pub fn execute(
                 json!({"tab":identity,"interactions":descriptor,"available":tab.is_open && (provider.is_some() || can_wake),"stateAvailable":tab.is_open && (provider.is_some_and(|p| p.1) || (can_wake && !descriptor["state"].is_null())),"availableActions":provider.map(|p| p.2.clone()).unwrap_or_else(|| if can_wake { descriptor["actions"].as_object().map(|a| a.keys().cloned().collect()).unwrap_or_default() } else { vec![] })}),
             );
         }
+        registry.ensure_tab_available(id)?;
         if !tab.is_open {
             return Err("Tab unavailable: closed".into());
         }

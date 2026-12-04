@@ -27,6 +27,40 @@ impl Hooks {
         Ok(())
     }
 }
+pub(crate) struct SessionHook {
+    service: Arc<dyn crate::system::ProcessService>,
+    request: crate::core::process::Request,
+    event: &'static str,
+}
+impl SessionHook {
+    pub(crate) fn execute(&self) -> Result<(), String> {
+        // Request capture is independent of the registry; the reservation keeps
+        // the session definition stable while the child is running.
+        let request = crate::core::process::Request {
+            executable: self.request.executable.clone(),
+            args: self.request.args.clone(),
+            env: self.request.env.clone(),
+            cwd: self.request.cwd.clone(),
+            timeout_ms: self.request.timeout_ms,
+            output_limit: self.request.output_limit,
+        };
+        let result = crate::core::process::execute_with(
+            self.service.as_ref(),
+            request,
+            Arc::new(AtomicBool::new(false)),
+        )
+        .map_err(|error| format!("Session {} hook failed: {error}", self.event))?;
+        if result.code != 0 {
+            return Err(format!(
+                "Session {} hook exited with code {}: {}",
+                self.event,
+                result.code,
+                result.stderr.trim()
+            ));
+        }
+        Ok(())
+    }
+}
 impl SessionRegistry {
     pub(crate) fn run_session_hook(
         &self,
@@ -34,14 +68,26 @@ impl SessionRegistry {
         project: &Project,
         deleting: bool,
     ) -> Result<(), String> {
+        if let Some(hook) = self.prepare_session_hook(session, project, deleting)? {
+            hook.execute()?;
+        }
+        Ok(())
+    }
+
+    pub(crate) fn prepare_session_hook(
+        &self,
+        session: &Session,
+        project: &Project,
+        deleting: bool,
+    ) -> Result<Option<SessionHook>, String> {
         let Some(directory) = &self.actions_directory else {
-            return Ok(());
+            return Ok(None);
         };
         // A deleted project's existing archives must still be purgeable. Never seed
         // a new configuration (and new cleanup commands) during archive maintenance.
         let path = super::project_path(directory, project.id);
         if !path.try_exists().map_err(|e| e.to_string())? {
-            return Ok(());
+            return Ok(None);
         }
         let config = super::parse_project_config(&super::read_config(&path)?)?;
         let (event, script) = if deleting {
@@ -50,7 +96,7 @@ impl SessionRegistry {
             ("beforeArchive", config.hooks.before_archive)
         };
         let Some(script) = script else {
-            return Ok(());
+            return Ok(None);
         };
         let mut env = config.env;
         self.system.paths.merge_environment(
@@ -66,9 +112,10 @@ impl SessionRegistry {
             ]),
         );
         let (executable, args) = self.system.paths.shell_command(&script);
-        let result = crate::core::process::execute_with(
-            self.system.processes.as_ref(),
-            crate::core::process::Request {
+        Ok(Some(SessionHook {
+            service: self.system.processes.clone(),
+            event,
+            request: crate::core::process::Request {
                 executable,
                 args,
                 env,
@@ -76,16 +123,6 @@ impl SessionRegistry {
                 timeout_ms: Some(20_000),
                 output_limit: Some(65_536),
             },
-            Arc::new(AtomicBool::new(false)),
-        )
-        .map_err(|e| format!("Session {event} hook failed: {e}"))?;
-        if result.code != 0 {
-            return Err(format!(
-                "Session {event} hook exited with code {}: {}",
-                result.code,
-                result.stderr.trim()
-            ));
-        }
-        Ok(())
+        }))
     }
 }

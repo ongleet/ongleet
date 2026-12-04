@@ -38,6 +38,140 @@ mod projects;
 
 #[cfg(unix)]
 #[test]
+fn shared_session_close_runs_hook_without_lock_and_preserves_archive_identity() {
+    let data = Directory::new();
+    let mut registry = SessionRegistry::open(&data.0).unwrap();
+    registry.create("Closing".into(), data.path()).unwrap();
+    let session = registry.sessions[0].id;
+    let project = registry.sessions[0].project_id;
+    let tab = registry.sessions[0].tabs[0].id;
+    registry.create("Unrelated".into(), data.path()).unwrap();
+    let other = registry.sessions[1].tabs[0].id;
+    let config = data.0.join("config");
+    let script = r#"python3 -c 'from pathlib import Path; import time; Path("hook-ready").touch();
+while not Path("hook-release").exists(): time.sleep(0.01)'"#;
+    let yaml = format!("actions:\n- id: shell\n  name: Shell\n  kind: terminal\n  config:\n    executable: bash\nhooks:\n  beforeArchive: {}\n", serde_json::to_string(script).unwrap());
+    crate::actions::save_project_yaml_with(registry.system.files.as_ref(), &config, project, &yaml)
+        .unwrap();
+    registry.set_actions_directory(config);
+    let (channel, receive) = output();
+    let terminal = start_test(&mut registry, tab, data.path(), channel);
+    assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(registry));
+    let worker_shared = shared.clone();
+    let worker = std::thread::spawn(move || cleanup::close_session(&worker_shared, session, true));
+    // Always release the bounded child on assertion failure as well.
+    struct Release(std::path::PathBuf);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            let _ = fs::write(&self.0, "release");
+        }
+    }
+    let release = Release(data.0.join("hook-release"));
+    let deadline = std::time::Instant::now() + Duration::from_secs(5);
+    while !data.0.join("hook-ready").exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "Archive hook never started"
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let other_shared = shared.clone();
+    let (send, receive) = mpsc::channel();
+    let other_worker = std::thread::spawn(move || {
+        let archived = cleanup::close_tab(&other_shared, other, true, true);
+        send.send(archived.map(|_| ())).unwrap();
+    });
+    receive
+        .recv_timeout(Duration::from_secs(1))
+        .expect("Archive hook held the registry lock")
+        .unwrap();
+    other_worker.join().unwrap();
+    assert!(cleanup::close_session(&shared, session, true)
+        .err()
+        .unwrap()
+        .starts_with("busy:"));
+    assert!(matches!(
+        shared
+            .lock()
+            .unwrap()
+            .terminals
+            .get_mut(&tab)
+            .unwrap()
+            .status()
+            .unwrap(),
+        Status::Running
+    ));
+    drop(release);
+    worker.join().unwrap().unwrap();
+    let mut registry = shared.lock().unwrap();
+    assert!(!registry.terminals.contains_key(&tab));
+    assert_eq!(registry.archives.len(), 2);
+    assert_ne!(registry.archives[0].id, registry.archives[1].id);
+    let archived = registry.archives.iter().find(|archive| matches!(&archive.item, archives::ArchivedItem::Session { session: saved, .. } if saved.id == session)).unwrap().id;
+    registry.restore_archive(archived).unwrap();
+    assert!(
+        registry
+            .sessions
+            .iter()
+            .find(|saved| saved.id == session)
+            .unwrap()
+            .tabs[0]
+            .resume_on_start
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn shared_shutdown_preserves_live_restart_set_and_stop_revalidates_runtime() {
+    let data = Directory::new();
+    let mut registry = SessionRegistry::open(&data.0).unwrap();
+    registry
+        .create("Restart after Quit".into(), data.path())
+        .unwrap();
+    let tab = registry.sessions[0].tabs[0].id;
+    let (channel, receive) = output();
+    let terminal = start_test(&mut registry, tab, data.path(), channel);
+    assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
+    registry.sdk_attachments.insert(tab, "current".into());
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(registry));
+    assert!(cleanup::stop_terminal(&shared, tab, terminal, "stale").is_err());
+    assert!(cleanup::stop_terminal(&shared, tab, terminal + 1, "current").is_err());
+    cleanup::stop_terminal(&shared, tab, terminal, "current").unwrap();
+    {
+        let mut registry = shared.lock().unwrap();
+        assert!(registry.terminals.is_empty());
+        assert!(registry.sessions[0].tabs[0].is_open);
+        assert!(!registry.sessions[0].tabs[0].resume_on_start);
+        let (channel, receive) = output();
+        let replacement = start_test(&mut registry, tab, data.path(), channel);
+        assert_eq!(read_cwd(&registry, tab, &receive), data.path());
+        assert_ne!(replacement, terminal);
+    }
+    // A delayed Stop from the old runtime cannot terminate its replacement.
+    assert!(cleanup::stop_terminal(&shared, tab, terminal, "current").is_err());
+    assert!(cleanup::shutdown(&shared, false).is_err());
+    assert!(matches!(
+        shared
+            .lock()
+            .unwrap()
+            .terminals
+            .get_mut(&tab)
+            .unwrap()
+            .status()
+            .unwrap(),
+        Status::Running
+    ));
+    cleanup::shutdown(&shared, true).unwrap();
+    assert!(shared.lock().unwrap().terminals.is_empty());
+    drop(shared);
+    let restored = SessionRegistry::open(&data.0).unwrap();
+    assert!(restored.sessions[0].tabs[0].resume_on_start);
+    assert!(restored.terminals.is_empty());
+}
+
+#[cfg(unix)]
+#[test]
 fn interrupted_close_cleanup_keeps_durable_stop_intent() {
     let data = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
@@ -52,12 +186,17 @@ fn interrupted_close_cleanup_keeps_durable_stop_intent() {
     // timeout, without spawning a deliberately uncooperative child process.
     let job = std::sync::Arc::new(crate::plugins::Job::default());
     registry.plugin_jobs.insert(tab, job.clone());
-    assert!(registry
-        .close_tab(tab, true)
+    let shared = std::sync::Arc::new(std::sync::Mutex::new(registry));
+    assert!(cleanup::close_tab(&shared, tab, true, false)
         .err()
         .unwrap()
         .contains("cleanup timed out"));
     assert!(job.cancel.load(Ordering::Acquire));
+    let mut registry = std::sync::Arc::try_unwrap(shared)
+        .ok()
+        .unwrap()
+        .into_inner()
+        .unwrap();
     assert!(matches!(
         registry.terminals.get_mut(&tab).unwrap().status().unwrap(),
         Status::Running

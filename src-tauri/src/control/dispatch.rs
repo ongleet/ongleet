@@ -73,6 +73,94 @@ pub fn handle(
                 RpcError::new(error.code, error.message)
             });
     }
+    // Lifecycle cancellation waits must release the workspace lock. Keep these
+    // commands outside the short, atomic metadata dispatch below.
+    let cleanup = match &command {
+        Command::TabClose { id, confirmed } | Command::TabDelete { id, confirmed } => {
+            let archive = matches!(&command, Command::TabDelete { .. });
+            Some(
+                crate::session::cleanup::close_tab(shared, *id, *confirmed, archive)
+                    .map(|_| (json!({"id": id}), Effect::None)),
+            )
+        }
+        Command::SessionClose { id, confirmed } => Some(
+            crate::session::cleanup::close_session(shared, *id, *confirmed)
+                .map(|_| (json!({"closed": id}), Effect::None)),
+        ),
+        Command::Quit { confirmed } => Some(
+            crate::session::cleanup::shutdown(shared, *confirmed)
+                .map(|_| (json!({"quitting": true}), Effect::Quit)),
+        ),
+        Command::SessionPullRequest { id, target, number } => {
+            let association = if target == "none" {
+                if number.is_some() {
+                    return Err(RpcError::new(
+                        "invalid_argument",
+                        "--number cannot accompany --target none",
+                    ));
+                }
+                None
+            } else {
+                Some(
+                    crate::core::pull_request_compat::Association::parse(target.trim(), *number)
+                        .map_err(|error| RpcError::new("invalid_argument", error))?,
+                )
+            };
+            Some(crate::session::cleanup::run(
+                shared,
+                false,
+                |registry| {
+                    registry.ensure_session_available(*id)?;
+                    let tabs = registry
+                        .snapshot()
+                        .sessions
+                        .into_iter()
+                        .find(|session| session.id == *id)
+                        .ok_or("Session is unavailable")?
+                        .tabs
+                        .into_iter()
+                        .map(|tab| tab.id)
+                        .collect();
+                    Ok((association, tabs))
+                },
+                |registry, association| {
+                    let snapshot = registry.associate_session_pull_request(*id, association)?;
+                    let value = snapshot
+                        .sessions
+                        .into_iter()
+                        .find(|session| session.id == *id)
+                        .ok_or("Session is unavailable")?;
+                    serde_json::to_value(value)
+                        .map(|value| (value, Effect::None))
+                        .map_err(|error| error.to_string())
+                },
+            ))
+        }
+        _ => None,
+    };
+    if let Some(result) = cleanup {
+        let (data, effect) = result.map_err(|message| {
+            let code = if message.contains("confirmation") {
+                "confirmation_required"
+            } else if message == "Tab is unavailable" || message == "Session is unavailable" {
+                "not_found"
+            } else if message.starts_with("busy:") {
+                "busy"
+            } else {
+                "operation_failed"
+            };
+            RpcError::new(code, message)
+        })?;
+        if matches!(effect, Effect::Quit) {
+            lifecycle
+                .quitting
+                .store(true, std::sync::atomic::Ordering::Release);
+        }
+        if let Err(error) = app.emit("session-changed", json!({"settingsChanged": true})) {
+            eprintln!("Session change committed; UI notification failed: {error}");
+        }
+        return Ok((Some(data), effect));
+    }
     let mut registry = shared.lock().map_err(|e| failed(e.to_string()))?;
     let snapshot = registry.snapshot();
     let tab_id = match &command {
@@ -102,7 +190,7 @@ pub fn handle(
     }
     let settings_changed = !matches!(&command, Command::CodexActivity { .. });
     let mut changed = false;
-    let mut effect = Effect::None;
+    let effect = Effect::None;
     let data = match command {
         Command::CodexActivity {
             session_id,
@@ -125,24 +213,11 @@ pub fn handle(
             }
             json!({"pid":std::process::id(),"visible":visible,"projects":snapshot.projects.len(),"sessions":snapshot.sessions.len(),"runningTerminals":running})
         }
-        Command::Quit { confirmed } => {
-            if !confirmed {
-                for session in registry.terminals.values_mut() {
-                    if matches!(session.status().map_err(failed)?, Status::Running) {
-                        return Err(RpcError::new(
-                            "confirmation_required",
-                            "Running processes require --confirm to quit",
-                        ));
-                    }
-                }
-            }
-            registry.shutdown(confirmed).map_err(failed)?;
-            app.state::<Lifecycle>()
-                .quitting
-                .store(true, std::sync::atomic::Ordering::Release);
-            effect = Effect::Quit;
-            json!({"quitting":true})
-        }
+        Command::Quit { .. }
+        | Command::SessionClose { .. }
+        | Command::TabClose { .. }
+        | Command::TabDelete { .. }
+        | Command::SessionPullRequest { .. } => unreachable!(),
         Command::ArchiveList => {
             serde_json::to_value(registry.archives()).map_err(|error| failed(error.to_string()))?
         }
@@ -246,28 +321,6 @@ pub fn handle(
         Command::SessionTags { id } => {
             json!({"tags": session(&snapshot, id)?.tags})
         }
-        Command::SessionPullRequest { id, target, number } => {
-            session(&snapshot, id)?;
-            let association = if target == "none" {
-                if number.is_some() {
-                    return Err(RpcError::new(
-                        "invalid_argument",
-                        "--number cannot accompany --target none",
-                    ));
-                }
-                None
-            } else {
-                Some(
-                    crate::core::pull_request_compat::Association::parse(target.trim(), number)
-                        .map_err(|e| RpcError::new("invalid_argument", e))?,
-                )
-            };
-            let next = registry
-                .associate_session_pull_request(id, association)
-                .map_err(failed)?;
-            changed = true;
-            serde_json::to_value(session(&next, id)?).map_err(|e| failed(e.to_string()))?
-        }
         Command::SessionList => {
             let mut list = Vec::new();
             for item in &snapshot.sessions {
@@ -348,24 +401,6 @@ pub fn handle(
             let next = registry.select(id).map_err(failed)?;
             changed = true;
             summary(&mut registry, &session(&next, id)?)?
-        }
-        Command::SessionClose { id, confirmed } => {
-            let old = session(&snapshot, id)?;
-            if summary(&mut registry, &old)?["runningTerminals"]
-                .as_u64()
-                .unwrap_or(0)
-                > 0
-                && !confirmed
-            {
-                return Err(RpcError::new(
-                    "confirmation_required",
-                    "Running session processes require --confirm to close",
-                ));
-            }
-            // The registry independently preflights every session before signals.
-            registry.close(id, confirmed).map_err(failed)?;
-            changed = true;
-            json!({"closed":id})
         }
         Command::TabInteraction { .. } => unreachable!(),
         Command::TabTypes => crate::plugins::catalog(),
@@ -528,26 +563,6 @@ pub fn handle(
         }
         Command::TabConfigure { id, config } => {
             registry.configure_plugin_tab(id, config).map_err(failed)?;
-            changed = true;
-            json!({"id": id})
-        }
-        Command::TabClose { id, confirmed } | Command::TabDelete { id, confirmed } => {
-            if !confirmed
-                && registry
-                    .terminals
-                    .get_mut(&id)
-                    .is_some_and(|s| matches!(s.status(), Ok(Status::Running)))
-            {
-                return Err(RpcError::new(
-                    "confirmation_required",
-                    "Running terminal requires --confirm",
-                ));
-            }
-            if matches!(command, Command::TabDelete { .. }) {
-                registry.delete_tab(id, confirmed).map_err(failed)?;
-            } else {
-                registry.close_tab(id, confirmed).map_err(failed)?;
-            }
             changed = true;
             json!({"id": id})
         }

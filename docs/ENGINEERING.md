@@ -125,6 +125,19 @@ Use native clipboard and Ghostty paste APIs. Validate selection mutations only o
   eligibility disabled. An interrupted close does not automatically finish on
   startup. Archive payloads capture restart flags before the stop-intent commit.
   Application shutdown keeps its separate policy of preserving the running set.
+- Shared cleanup uses `session/cleanup.rs`: reserve affected tabs/session under
+  the registry mutex, cancel jobs and wait outside it, run captured archive hooks
+  and PTY close tasks outside it, then revalidate ownership and finalize under
+  the mutex. Mutating reserved targets returns `busy`; unrelated tabs can still
+  read/update state. Reserve even an empty session. Shutdown rejects competing
+  cleanup, reserves runtime ownership globally and prevents new runtime owners
+  after successful cleanup. Errors/timeouts release reservations for explicit
+  retry. Never wait for unfinished plugin jobs from a registry method.
+- Capture archive payloads before stop intent, but allocate archive IDs at
+  finalization. HTTP/process completions remove registrations only when the
+  current job identity matches. SDK attachment replacement/detachment revalidates
+  ownership after cancellation. Control socket work is capped at eight concurrent
+  workers; excess requests return `busy` and shutdown joins all admitted workers.
 - Use Diesel models and queries in `storage/models.rs` and `storage/schema.rs` for metadata reads/writes. Keep raw SQL confined to historical migrations and SQLite pragmas.
 - Use transactional migrations in standard user-data SQLite; never reset a failed database. Store explicit overrides only, never inherited environment or credentials.
 - Merge inherited environment, project root `env`, then action overrides. Existing processes/configurations stay independent. Action definitions use the `actions` YAML schema; inherited plugin defaults use `plugin-settings.yaml`. Configuration lives outside project roots.

@@ -146,6 +146,7 @@ impl SessionRegistry {
     }
 
     pub fn restore_archive(&mut self, id: u64) -> Result<Snapshot, String> {
+        self.ensure_not_shutting_down()?;
         let archive = self
             .archives
             .iter()
@@ -160,6 +161,9 @@ impl SessionRegistry {
         }
         let (parent, project) = archive.context();
         let parent_id = parent.id;
+        if self.sessions.iter().any(|session| session.id == parent_id) {
+            self.ensure_session_available(parent_id)?;
+        }
         if let ArchivedItem::Session { session, .. } = &archive.item {
             if self.sessions.iter().any(|existing| existing.id == session.id) {
                 return Err("A session with this ID already exists".into());

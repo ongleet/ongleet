@@ -46,6 +46,7 @@ impl SessionRegistry {
         rows: u16,
         output: Channel<Output>,
     ) -> Result<u64, String> {
+        self.ensure_tab_available(tab_id)?;
         if self.terminals.contains_key(&tab_id) {
             return Err("Stop this tab's existing terminal session first".into());
         }
@@ -235,6 +236,7 @@ impl SessionRegistry {
         Ok(())
     }
 
+    #[cfg(test)]
     pub fn close_terminal_session(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
         let tab = self
             .terminals
@@ -255,6 +257,9 @@ impl SessionRegistry {
             .ok_or("Session is unavailable")?;
         let tab_id = *tab_id;
         let status = session.status()?;
+        if self.cleanup_reservations.contains_key(&tab_id) || self.shutdown_reservation.is_some() {
+            return Ok(status);
+        }
         if matches!(status, Status::Exited { .. }) {
             let tab = self
                 .tab_session_mut(tab_id)?
@@ -279,7 +284,8 @@ impl SessionRegistry {
         Ok(status)
     }
 
-    pub fn shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+    pub(super) fn preflight_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+        self.ensure_not_shutting_down()?;
         if !confirmed {
             for session in self.terminals.values_mut() {
                 if matches!(session.status()?, Status::Running) {
@@ -289,16 +295,11 @@ impl SessionRegistry {
                 }
             }
         }
-        let plugin_tabs: Vec<_> = self
-            .plugin_jobs
-            .keys()
-            .copied()
-            .chain(self.http_jobs.keys().map(|(id, _)| *id))
-            .collect();
-        self.interactions.disconnect();
-        self.cancel_plugin_jobs(&plugin_tabs)?;
-        self.file_watches.clear();
-        self.sdk_attachments.clear();
+        Ok(())
+    }
+
+    pub(super) fn prepare_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+        self.preflight_shutdown(confirmed)?;
         // Persist the last running set before killing processes for app exit.
         // Explicit Stop and tab close clear the flag through their own paths.
         let mut exited = Vec::new();
@@ -320,10 +321,31 @@ impl SessionRegistry {
             }
         }
         self.persist()?;
+        Ok(())
+    }
+
+    #[cfg(test)]
+    pub fn shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+        self.prepare_shutdown(confirmed)?;
+        self.finish_shutdown(confirmed)
+    }
+
+    pub(super) fn finish_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+        let plugin_tabs: Vec<_> = self
+            .plugin_jobs
+            .keys()
+            .copied()
+            .chain(self.http_jobs.keys().map(|(tab, _)| *tab))
+            .collect();
+        self.cancel_plugin_jobs(&plugin_tabs)?;
+        self.interactions.disconnect();
+        self.file_watches.clear();
+        self.sdk_attachments.clear();
         let ids: Vec<_> = self.terminals.values().map(|s| s.id).collect();
         for id in ids {
             self.terminate_session(id, confirmed)?;
         }
+        self.shutdown_complete = true;
         Ok(())
     }
 }

@@ -4,6 +4,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 pub mod archives;
+pub mod cleanup;
 pub type PluginData = std::collections::BTreeMap<String, Namespace>;
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct Namespace {
@@ -102,6 +103,10 @@ pub struct SessionRegistry {
     pub sdk_attachments: HashMap<u64, String>,
     pub http_jobs: HashMap<(u64, String), std::sync::Arc<crate::plugins::Job>>,
     pub plugin_jobs: HashMap<u64, std::sync::Arc<crate::plugins::Job>>,
+    cleanup_reservations: HashMap<u64, std::sync::Arc<()>>,
+    shutdown_reservation: Option<std::sync::Arc<()>>,
+    session_cleanup_reservations: HashMap<u64, std::sync::Arc<()>>,
+    shutdown_complete: bool,
 }
 
 impl SessionRegistry {
@@ -148,6 +153,10 @@ impl SessionRegistry {
             file_watches: HashMap::new(),
             plugin_jobs: HashMap::new(),
             http_jobs: HashMap::new(),
+            cleanup_reservations: Default::default(),
+            shutdown_reservation: None,
+            session_cleanup_reservations: Default::default(),
+            shutdown_complete: false,
         };
         Ok(registry)
     }
@@ -272,6 +281,7 @@ impl SessionRegistry {
         initial_action: Option<crate::actions::Action>,
         description: String,
     ) -> Result<Snapshot, String> {
+        self.ensure_not_shutting_down()?;
         let name = valid_name(name)?;
         let root = self.project(project_id)?.root_directory.clone();
         let directory = if directory.trim().is_empty() {
@@ -331,6 +341,7 @@ impl SessionRegistry {
         directory: String,
         description: Option<String>,
     ) -> Result<Snapshot, String> {
+        self.ensure_session_available(id)?;
         self.project(project_id)?;
         let name = valid_name(name)?;
         let session = self
@@ -378,40 +389,57 @@ impl SessionRegistry {
         self.persist()
     }
 
+    #[cfg(test)]
     pub fn close(&mut self, id: u64, confirmed: bool) -> Result<Snapshot, String> {
+        let (item, _) = self.prepare_session_closure(id, confirmed)?;
+        let archives::ArchivedItem::Session { session, project } = &item else {
+            unreachable!()
+        };
+        self.run_session_hook(session, project, false)?;
+        self.finish_session_closure(id, confirmed, item)
+    }
+
+    pub(super) fn prepare_session_closure(
+        &mut self,
+        id: u64,
+        confirmed: bool,
+    ) -> Result<(archives::ArchivedItem, Vec<u64>), String> {
+        self.ensure_session_available(id)?;
         self.run_archive_maintenance();
+        let mut session = self.sessions.iter().find(|s| s.id == id).unwrap().clone();
+        self.capture_restart_flags(&mut session.tabs);
+        let project = self.project(session.project_id)?.clone();
+        let tabs = session.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
+        self.prepare_terminal_closure(&tabs, confirmed)?;
+        Ok((archives::ArchivedItem::Session { session, project }, tabs))
+    }
+
+    pub(super) fn finish_session_closure(
+        &mut self,
+        id: u64,
+        confirmed: bool,
+        item: archives::ArchivedItem,
+    ) -> Result<Snapshot, String> {
+        self.ensure_session_available(id)?;
+        let archive = self.prepare_archive(item)?;
         let index = self
             .sessions
             .iter()
-            .position(|w| w.id == id)
-            .ok_or("Session is unavailable")?;
-        let mut archived_session = self.sessions[index].clone();
-        self.capture_restart_flags(&mut archived_session.tabs);
-        let archived_project = self.project(archived_session.project_id)?.clone();
-        let archive = self.prepare_archive(archives::ArchivedItem::Session {
-            session: archived_session,
-            project: archived_project,
-        })?;
-        let session_ids: Vec<_> = self.sessions[index]
-            .tabs
-            .iter()
-            .filter_map(|tab| self.terminals.get(&tab.id).map(|s| s.id))
-            .collect();
+            .position(|session| session.id == id)
+            .unwrap();
         let plugin_tabs: Vec<_> = self.sessions[index].tabs.iter().map(|t| t.id).collect();
-        self.prepare_terminal_closure(&plugin_tabs, confirmed)?;
-        self.run_session_hook(
-            &self.sessions[index],
-            self.project(self.sessions[index].project_id)?,
-            false,
-        )?;
-        for session in session_ids {
-            self.terminate_session(session, confirmed)?;
-        }
         self.cancel_plugin_jobs(&plugin_tabs)?;
-        for id in &plugin_tabs {
-            self.file_watches.remove(id);
-            self.interactions.detach(*id);
-            self.sdk_attachments.remove(id);
+        let terminal_ids: Vec<_> = plugin_tabs
+            .iter()
+            .filter_map(|tab| self.terminals.get(tab).map(|terminal| terminal.id))
+            .collect();
+        for terminal in terminal_ids {
+            self.terminate_session(terminal, confirmed)?;
+        }
+        for tab in &plugin_tabs {
+            self.file_watches.remove(tab);
+            self.interactions.detach(*tab);
+            self.sdk_attachments.remove(tab);
         }
         self.sessions.remove(index);
         self.record_archive(archive);
@@ -420,7 +448,7 @@ impl SessionRegistry {
             self.selected_id = self
                 .sessions
                 .get(index.min(self.sessions.len().saturating_sub(1)))
-                .map(|w| w.id);
+                .map(|session| session.id);
         }
         self.persist()
     }
@@ -432,6 +460,7 @@ impl SessionRegistry {
     }
 
     fn tab_session_mut(&mut self, tab_id: u64) -> Result<&mut Session, String> {
+        self.ensure_tab_available(tab_id)?;
         self.sessions
             .iter_mut()
             .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
@@ -512,43 +541,26 @@ impl SessionRegistry {
         Ok(self.snapshot())
     }
     pub fn prepare_plugin_attachment(&mut self, tab: u64) -> Result<(), String> {
+        self.cancel_plugin_jobs(&[tab])?;
         self.interactions.begin_attach(tab);
         self.file_watches.remove(&tab);
-        self.cancel_plugin_jobs(&[tab])
+        Ok(())
     }
     pub fn cancel_plugin_work(&mut self, tab: u64) -> Result<(), String> {
+        self.cancel_plugin_jobs(&[tab])?;
         self.interactions.detach(tab);
         self.file_watches.remove(&tab);
-        self.cancel_plugin_jobs(&[tab])
+        Ok(())
     }
     pub fn cancel_plugin_jobs(&mut self, tabs: &[u64]) -> Result<(), String> {
-        use std::{
-            sync::atomic::Ordering,
-            time::{Duration, Instant},
-        };
-        let jobs: Vec<_> = tabs
-            .iter()
-            .filter_map(|id| self.plugin_jobs.get(id).cloned())
-            .chain(
-                self.http_jobs
-                    .iter()
-                    .filter(|((id, _), _)| tabs.contains(id))
-                    .map(|(_, job)| job.clone()),
-            )
-            .collect();
+        use std::sync::atomic::Ordering;
+        let jobs = self.jobs_for_tabs(tabs);
         for job in &jobs {
             job.cancel.store(true, Ordering::Release);
         }
-        // Workers signal completion after subprocess cleanup, before acquiring
-        // this registry lock. Quit must not exit with live plugin I/O.
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while jobs.iter().any(|job| !job.finished.load(Ordering::Acquire)) {
-            if Instant::now() >= deadline {
-                return Err(
-                    "Plugin subprocess cleanup timed out; retry after pending work stops".into(),
-                );
-            }
-            std::thread::sleep(Duration::from_millis(10));
+        // Shared callers wait through cleanup::run, outside the registry lock.
+        if jobs.iter().any(|job| !job.finished.load(Ordering::Acquire)) {
+            return Err("busy: Plugin cleanup is still running".into());
         }
         self.http_jobs.retain(|(id, _), _| !tabs.contains(id));
         for id in tabs {
@@ -568,6 +580,51 @@ impl Drop for SessionRegistry {
 }
 
 impl SessionRegistry {
+    /// Validate a session namespace before cancelling the plugin's current work.
+    pub(crate) fn validate_session_replacement(
+        &self,
+        session_id: u64,
+        plugin: &str,
+        expected: u64,
+        version: u32,
+        value: &serde_json::Value,
+    ) -> Result<(), String> {
+        self.ensure_session_available(session_id)?;
+        if version == 0 {
+            return Err("Invalid namespace version".into());
+        }
+        let session = self
+            .sessions
+            .iter()
+            .find(|session| session.id == session_id)
+            .ok_or("Session unavailable")?;
+        if session
+            .plugin_data
+            .get(plugin)
+            .map_or(0, |data| data.revision)
+            != expected
+        {
+            return Err("revision_conflict: Plugin data changed; reload before saving".into());
+        }
+        let mut replacement = session.plugin_data.clone();
+        replacement.insert(
+            plugin.into(),
+            Namespace {
+                version,
+                revision: expected.checked_add(1).ok_or("Revision overflow")?,
+                value: value.clone(),
+            },
+        );
+        if serde_json::to_vec(&replacement)
+            .map_err(|e| e.to_string())?
+            .len()
+            > 65_536
+        {
+            return Err("Plugin data exceeds owner's 64 KiB limit".into());
+        }
+        Ok(())
+    }
+
     pub fn read_plugin_data(
         &self,
         session_id: u64,
@@ -601,6 +658,7 @@ impl SessionRegistry {
         version: u32,
         value: serde_json::Value,
     ) -> Result<Namespace, String> {
+        self.ensure_session_available(session_id)?;
         if version == 0 {
             return Err("Invalid namespace version".into());
         }
@@ -1054,6 +1112,10 @@ impl Default for SessionRegistry {
             sdk_attachments: Default::default(),
             http_jobs: Default::default(),
             plugin_jobs: Default::default(),
+            cleanup_reservations: Default::default(),
+            shutdown_reservation: None,
+            session_cleanup_reservations: Default::default(),
+            shutdown_complete: false,
         }
     }
 }

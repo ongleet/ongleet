@@ -135,7 +135,7 @@ pub struct TerminalSession {
     cancel_input: Arc<dyn Cancellation>,
     cancel_read: Arc<dyn Cancellation>,
     flow: Arc<(Mutex<Flow>, Condvar)>,
-    closed: bool,
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl TerminalSession {
@@ -401,7 +401,7 @@ impl TerminalSession {
             cancel_input,
             cancel_read,
             flow,
-            closed: false,
+            closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
     }
 
@@ -497,8 +497,36 @@ impl TerminalSession {
             .clone())
     }
 
+    /// Owned worker controls allow cleanup to wait outside the registry mutex.
+    pub(crate) fn close_task(&self) -> TerminalClose {
+        TerminalClose {
+            resources: self.resources.clone(),
+            control: self.control.clone(),
+            cancel_input: self.cancel_input.clone(),
+            cancel_read: self.cancel_read.clone(),
+            flow: self.flow.clone(),
+            closed: self.closed.clone(),
+        }
+    }
+
     pub fn close(&mut self) -> Result<(), String> {
-        if self.closed {
+        self.close_task().execute()
+    }
+}
+
+/// Does not own the terminal definition; dropping an unexecuted task has no effect.
+/// Registry reservations serialize explicit close operations for one runtime.
+pub(crate) struct TerminalClose {
+    resources: Arc<(Mutex<Resources>, Condvar)>,
+    control: Arc<dyn TerminalControl>,
+    cancel_input: Arc<dyn Cancellation>,
+    cancel_read: Arc<dyn Cancellation>,
+    flow: Arc<(Mutex<Flow>, Condvar)>,
+    closed: Arc<std::sync::atomic::AtomicBool>,
+}
+impl TerminalClose {
+    pub(crate) fn execute(&self) -> Result<(), String> {
+        if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(());
         }
         self.control.stop()?;
@@ -523,7 +551,8 @@ impl TerminalSession {
         if let Some(error) = &resources.cleanup_error {
             return Err(error.clone());
         }
-        self.closed = true;
+        self.closed
+            .store(true, std::sync::atomic::Ordering::Release);
         Ok(())
     }
 }

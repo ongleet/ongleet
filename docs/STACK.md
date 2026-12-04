@@ -53,6 +53,13 @@ External command actions have no PTY/tab, discard output and outlive Ongleet. At
 
 The CLI uses shared Rust operations over a private same-UID socket, never SQLite. Protocol 2 allows 128 KiB requests/1 MiB responses; requests use EOF framing. Server read/write limits are two seconds; CLI response reads allow 30 seconds. Mutations are not retried automatically.
 
+The control listener admits at most eight concurrent request workers and returns
+`busy` at capacity. Shutdown joins admitted workers. Shared cleanup reserves its
+targets, waits for plugin jobs, PTY closure and session archive hooks outside the
+registry mutex, then revalidates ownership before finalizing. Conflicting target
+operations return `busy`; metadata persistence and filesystem operations still
+include synchronous work under the mutex.
+
 Names: `ongleet-gui`, `ongleet`, `ong-codex`; desktop ID `io.local.ongleet`; shared XDG directories `ongleet`. Legacy migration preserves data/configuration and rejects destination conflicts/live writers.
 
 `ghostty-web` declares MIT and ships patched Ghostty WASM. Distribution still requires applicable notices and WASM source/build provenance.

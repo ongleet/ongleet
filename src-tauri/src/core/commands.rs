@@ -175,13 +175,13 @@ pub async fn sdk_attach(
     if attachment.is_empty() || attachment.len() > 128 {
         return Err("Invalid attachment".to_string().into());
     }
-    let mut guard = state.0.lock().map_err(|e| SdkError::from(e.to_string()))?;
-    guard.open_plugin_tab(id).map_err(SdkError::from)?;
-    guard
-        .prepare_plugin_attachment(id)
-        .map_err(SdkError::from)?;
-    guard.sdk_attachments.insert(id, attachment);
-    Ok(())
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::session::cleanup::attach(&shared, id, attachment)
+    })
+    .await
+    .map_err(|e| SdkError::from(e.to_string()))?
+    .map_err(SdkError::from)
 }
 #[tauri::command]
 pub async fn sdk_detach(
@@ -189,14 +189,15 @@ pub async fn sdk_detach(
     id: u64,
     attachment: String,
 ) -> Result<(), SdkError> {
-    let mut guard = state.0.lock().map_err(|e| SdkError::from(e.to_string()))?;
-    if guard.sdk_attachments.get(&id) == Some(&attachment) {
-        guard.cancel_plugin_work(id).map_err(SdkError::from)?;
-        guard.sdk_attachments.remove(&id);
-        let _ = guard.set_tab_notification_focus(id, false);
-    }
-    Ok(())
+    let shared = state.0.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        crate::session::cleanup::detach(&shared, id, &attachment)
+    })
+    .await
+    .map_err(|e| SdkError::from(e.to_string()))?
+    .map_err(SdkError::from)
 }
+
 #[tauri::command]
 pub async fn sdk_request(
     app: tauri::AppHandle,
@@ -314,6 +315,7 @@ pub async fn sdk_request(
             let key = (id, token.clone());
             let job = {
                 let mut guard = registry.lock().map_err(|e| SdkError::from(e.to_string()))?;
+                guard.ensure_tab_available(id).map_err(SdkError::from)?;
                 if guard.sdk_attachments.get(&id) != Some(&attachment)
                     || guard.open_plugin_tab(id).is_err()
                 {
@@ -334,11 +336,14 @@ pub async fn sdk_request(
             let result = super::http::execute(request, job.clone()).await;
             job.finished
                 .store(true, std::sync::atomic::Ordering::Release);
-            registry
-                .lock()
-                .map_err(|e| SdkError::from(e.to_string()))?
+            let mut guard = registry.lock().map_err(|e| SdkError::from(e.to_string()))?;
+            if guard
                 .http_jobs
-                .remove(&key);
+                .get(&key)
+                .is_some_and(|current| std::sync::Arc::ptr_eq(current, &job))
+            {
+                guard.http_jobs.remove(&key);
+            }
             return result.map_err(SdkError::from);
         }
         _ => {}
@@ -375,6 +380,7 @@ pub async fn sdk_request(
         Request::Process { .. } | Request::SearchFiles { .. }
     ) {
         let mut guard = registry.lock().map_err(|e| SdkError::from(e.to_string()))?;
+        guard.ensure_tab_available(id).map_err(SdkError::from)?;
         if guard.sdk_attachments.get(&id) != Some(&attachment) || guard.open_plugin_tab(id).is_err()
         {
             return Err("Frontend attachment unavailable".to_string().into());
@@ -436,8 +442,23 @@ pub async fn sdk_request(
                 }
                 return result.map(|value| (value, false));
             }
-            // Keep metadata operations atomic with attachment and tab validation.
-            let mut guard = registry.lock().map_err(|e| e.to_string())?;
+            // Reserve cancellation targets before releasing the workspace lock.
+            crate::session::cleanup::run(&registry, false, |guard| {
+                if guard.sdk_attachments.get(&id) != Some(&attachment) {
+                    return Err("Frontend attachment unavailable".into());
+                }
+                guard.open_plugin_tab(id)?;
+                let tabs = match &request {
+                    Request::Cancel => vec![id],
+                    Request::ReplaceData { scope: Scope::Session, revision, version, value } => {
+                        guard.validate_session_replacement(session_id, &plugin, *revision, *version, value)?;
+                        guard.snapshot().sessions.into_iter().find(|session| session.id == session_id)
+                            .ok_or("Session unavailable")?.tabs.into_iter().filter(|tab| tab.kind == plugin).map(|tab| tab.id).collect()
+                    }
+                    _ => vec![],
+                };
+                Ok((request, tabs))
+            }, |guard, request| {
             if guard.sdk_attachments.get(&id) != Some(&attachment) {
                 return Err("Frontend attachment unavailable".into());
             }
@@ -604,53 +625,8 @@ pub async fn sdk_request(
                     value,
                 } => {
                     if matches!(scope, Scope::Session) {
-                        let snapshot = guard.snapshot();
-                        let session = snapshot
-                            .sessions
-                            .iter()
-                            .find(|s| s.id == session_id)
-                            .ok_or("Session unavailable")?;
-                        if session
-                            .plugin_data
-                            .get(&plugin)
-                            .map_or(0, |data| data.revision)
-                            != revision
-                        {
-                            return Err(
-                                "revision_conflict: Plugin data changed; reload before saving"
-                                    .into(),
-                            );
-                        }
-                        let mut replacement = session.plugin_data.clone();
-                        replacement.insert(
-                            plugin.clone(),
-                            Namespace {
-                                version,
-                                revision: revision.checked_add(1).ok_or("Revision overflow")?,
-                                value: value.clone(),
-                            },
-                        );
-                        if version == 0 {
-                            return Err("Invalid namespace version".into());
-                        }
-                        if serde_json::to_vec(&replacement)
-                            .map_err(|e| e.to_string())?
-                            .len()
-                            > 65_536
-                        {
-                            return Err("Plugin data exceeds owner's 64 KiB limit".into());
-                        }
-                        let tabs = guard
-                            .snapshot()
-                            .sessions
-                            .iter()
-                            .find(|s| s.id == session_id)
-                            .unwrap()
-                            .tabs
-                            .iter()
-                            .filter(|t| t.kind == plugin)
-                            .map(|t| t.id)
-                            .collect::<Vec<_>>();
+                        let tabs = guard.snapshot().sessions.into_iter().find(|session| session.id == session_id)
+                            .ok_or("Session unavailable")?.tabs.into_iter().filter(|tab| tab.kind == plugin).map(|tab| tab.id).collect::<Vec<_>>();
                         guard.cancel_plugin_jobs(&tabs)?;
                     }
                     let namespace: Namespace = guard.replace_plugin_data(
@@ -679,6 +655,7 @@ pub async fn sdk_request(
                 Request::Process { .. } | Request::OpenFile { .. } => unreachable!(),
             };
             json.map(|value| (value, changed)).map_err(|e| e.to_string())
+            })
         })
         .await
         .map_err(|e| SdkError::from(e.to_string()))?
@@ -786,6 +763,14 @@ async fn pty_operation(
 ) -> Result<serde_json::Value, SdkError> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+        if let PtyRequest::Close { runtime_id } = &request {
+            crate::session::cleanup::stop_terminal(&registry, id, *runtime_id, &attachment)?;
+            let _ = app.emit(
+                "session-changed",
+                serde_json::json!({"settingsChanged": false}),
+            );
+            return Ok(serde_json::Value::Null);
+        }
         let mut guard = registry.lock().map_err(|e| e.to_string())?;
         if guard.sdk_attachments.get(&id) != Some(&attachment) {
             return Err("Frontend attachment unavailable".into());
@@ -845,10 +830,7 @@ async fn pty_operation(
                 Ok(serde_json::Value::Null)
             }
             PtyRequest::Status { runtime_id } => serde_json::to_value(guard.status(runtime_id)?),
-            PtyRequest::Close { runtime_id } => {
-                guard.close_terminal_session(runtime_id, true)?;
-                Ok(serde_json::Value::Null)
-            }
+            PtyRequest::Close { .. } => unreachable!(),
             PtyRequest::Acknowledge { seq, .. } => {
                 guard.terminals.get_mut(&id).unwrap().acknowledge(seq)?;
                 Ok(serde_json::Value::Null)

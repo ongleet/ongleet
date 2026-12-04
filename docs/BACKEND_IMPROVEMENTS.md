@@ -50,9 +50,36 @@ Choose the smallest representation that preserves these guarantees.
 
 ## 2. Move blocking work outside the registry lock — high priority
 
+**Cleanup paths implemented on 2026-12-04:** the shared service in
+[`session/cleanup.rs`](../src-tauri/src/session/cleanup.rs) reserves affected
+tabs/sessions, releases the registry mutex while waiting for plugin jobs, PTY
+workers and the session archive hook, then revalidates ownership and finalizes
+under the mutex. GUI and CLI closure/shutdown, SDK attach/detach, explicit Cancel,
+and session namespace replacement use this coordination. Conflicting operations
+return `busy`; unrelated tabs remain usable. Timeout/error releases reservations
+and preserves the durable stop-intent policy from item 1. Archive IDs are assigned
+at finalization so concurrent archives cannot reuse an ID.
+
+The control endpoint now admits at most eight concurrent workers, retains their
+ownership through shutdown, and returns `busy` at capacity. This prevents a slow
+CLI close from serializing all other CLI connections. HTTP completion also checks
+job identity before removing a registered token.
+
+Deterministic tests cover reservations, timeout/retry, stale detach, both job
+types, shutdown ownership and bounded control workers. Real Linux PTY tests
+cover a blocked archive hook, concurrent archival and restart eligibility. Native
+Xvfb GUI/CLI lifecycle and a separate simultaneous-CLI scenario passed.
+
+**Remaining lock-held work:** SQLite commits, terminal launch preparation/spawn,
+SDK filesystem operations and archive expiry/purge maintenance still use the
+registry mutex. Item 3 addresses the full-snapshot persistence cost; further
+extraction should use the ownership protocol established here. This change does
+not establish an end-to-end UI latency guarantee or complete all lock extraction.
+
 **Finding:** `AppRegistry` in [`main.rs`](../src-tauri/src/main.rs) wraps one
-`Mutex<SessionRegistry>`. Registry operations include persistence, terminal
-lifecycle work, and `cancel_plugin_jobs`, which can wait for up to two seconds.
+`Mutex<SessionRegistry>`. At review time, registry operations included persistence,
+terminal lifecycle work, and `cancel_plugin_jobs`, which could wait for up to two
+seconds while holding the mutex.
 
 **Impact:** unrelated commands share this wait, including settings reads,
 notifications, CLI requests, and operations on other sessions. The review did not
