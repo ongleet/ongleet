@@ -26,7 +26,7 @@ fn note_text_survives_session_archive_and_restart_until_purged() {
     registry
         .create("Notes".into(), fixture.0.to_string_lossy().into_owned())
         .unwrap();
-    let session = registry.sessions[0].id;
+    let session = registry.workspace.sessions[0].id;
     registry
         .create_plugin_tab(
             session,
@@ -36,7 +36,7 @@ fn note_text_survives_session_archive_and_restart_until_purged() {
             serde_json::json!({}),
         )
         .unwrap();
-    let tab = registry.next_tab_id;
+    let tab = registry.workspace.next_tab_id;
     registry
         .replace_plugin_data(
             session,
@@ -47,7 +47,7 @@ fn note_text_survives_session_archive_and_restart_until_purged() {
             serde_json::json!({"text":"# Memory\n- [ ] Continue tomorrow"}),
         )
         .unwrap();
-    let project = registry.sessions[0].project_id;
+    let project = registry.workspace.sessions[0].project_id;
     registry
         .update_details(
             session,
@@ -58,15 +58,15 @@ fn note_text_survives_session_archive_and_restart_until_purged() {
         )
         .unwrap();
     registry.close(session, false).unwrap();
-    let archive = registry.archives.last().unwrap().id;
+    let archive = registry.workspace.archives.last().unwrap().id;
     drop(registry);
     let mut registry = fixture.open();
     registry.restore_archive(archive).unwrap();
     assert_eq!(
-        registry.sessions[0].description,
+        registry.workspace.sessions[0].description,
         "Continue the investigation"
     );
-    let restored = registry.sessions[0]
+    let restored = registry.workspace.sessions[0]
         .tabs
         .iter()
         .find(|t| t.id == tab)
@@ -77,12 +77,12 @@ fn note_text_survives_session_archive_and_restart_until_purged() {
     );
     assert_eq!(restored.plugin_data["note"].revision, 1);
     registry.close(session, false).unwrap();
-    let archive = registry.archives.last().unwrap().id;
+    let archive = registry.workspace.archives.last().unwrap().id;
     registry.purge_archive(archive, true).unwrap();
     drop(registry);
     let registry = fixture.open();
-    assert!(registry.sessions.is_empty());
-    assert!(registry.archives.is_empty());
+    assert!(registry.workspace.sessions.is_empty());
+    assert!(registry.workspace.archives.is_empty());
 }
 
 #[test]
@@ -96,8 +96,8 @@ fn archiving_restoring_and_purging_preserves_files_and_plugin_state_across_resta
     registry
         .create("Saved session".into(), work.to_str().unwrap().into())
         .unwrap();
-    let session = registry.sessions[0].id;
-    let project = registry.sessions[0].project_id;
+    let session = registry.workspace.sessions[0].id;
+    let project = registry.workspace.sessions[0].project_id;
     registry
         .create_plugin_tab(
             session,
@@ -107,19 +107,19 @@ fn archiving_restoring_and_purging_preserves_files_and_plugin_state_across_resta
             serde_json::json!({"folder":work,"editorFile":file}),
         )
         .unwrap();
-    let tab = registry.next_tab_id;
+    let tab = registry.workspace.next_tab_id;
     registry.delete_tab(tab, false).unwrap();
-    assert!(!registry.sessions[0]
+    assert!(!registry.workspace.sessions[0]
         .tabs
         .iter()
         .any(|entry| entry.id == tab));
-    let tab_archive = registry.archives[0].id;
+    let tab_archive = registry.workspace.archives[0].id;
     registry.close(session, false).unwrap();
-    assert!(registry.sessions.is_empty());
-    let session_archive = registry.archives[1].id;
+    assert!(registry.workspace.sessions.is_empty());
+    let session_archive = registry.workspace.archives[1].id;
     drop(registry);
     let mut registry = fixture.open();
-    assert_eq!(registry.archives.len(), 2);
+    assert_eq!(registry.workspace.archives.len(), 2);
     assert!(registry
         .restore_archive(tab_archive)
         .err()
@@ -127,18 +127,18 @@ fn archiving_restoring_and_purging_preserves_files_and_plugin_state_across_resta
         .contains("parent session"));
     registry.close_project(project).unwrap();
     registry.restore_archive(session_archive).unwrap();
-    assert_eq!(registry.sessions[0].id, session);
-    assert_eq!(registry.projects[0].id, project);
+    assert_eq!(registry.workspace.sessions[0].id, session);
+    assert_eq!(registry.workspace.projects[0].id, project);
     registry.restore_archive(tab_archive).unwrap();
-    let restored = registry.sessions[0]
+    let restored = registry.workspace.sessions[0]
         .tabs
         .iter()
         .find(|entry| entry.id == tab)
         .unwrap();
     assert_eq!(restored.config["editorFile"], file.to_str().unwrap());
     assert_eq!(restored.config["folder"], work.to_str().unwrap());
-    assert!(registry.archives.is_empty());
-    assert!(registry.terminals.is_empty());
+    assert!(registry.workspace.archives.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
     assert_eq!(std::fs::read_to_string(&file).unwrap(), "keep my file");
 }
 
@@ -152,15 +152,15 @@ fn retention_uses_archive_time_and_purges_only_matching_application_artifacts() 
             fixture.0.to_str().unwrap().into(),
         )
         .unwrap();
-    let session = registry.sessions[0].id;
-    let tab = registry.sessions[0].tabs[0].id;
+    let session = registry.workspace.sessions[0].id;
+    let tab = registry.workspace.sessions[0].tabs[0].id;
     let history = fixture.0.join("terminal-history").join(session.to_string());
     std::fs::create_dir_all(&history).unwrap();
     std::fs::write(history.join(format!("{tab}.txt")), "old output").unwrap();
     std::fs::write(history.join("999999.txt"), "unrelated output").unwrap();
     registry.delete_tab(tab, false).unwrap();
-    let archived = registry.archives[0].archived_at;
-    let id = registry.archives[0].id;
+    let archived = registry.workspace.archives[0].archived_at;
+    let id = registry.workspace.archives[0].id;
     assert!(registry.purge_archive(id, false).is_err());
     assert_eq!(
         registry
@@ -180,14 +180,14 @@ fn retention_uses_archive_time_and_purges_only_matching_application_artifacts() 
         std::fs::read_to_string(history.join("999999.txt")).unwrap(),
         "unrelated output"
     );
-    assert_eq!(registry.sessions[0].id, session);
-    assert!(registry.archives.is_empty());
+    assert_eq!(registry.workspace.sessions[0].id, session);
+    assert!(registry.workspace.archives.is_empty());
     drop(registry);
     let mut registry = fixture.open();
-    assert!(registry.archives.is_empty());
+    assert!(registry.workspace.archives.is_empty());
     registry.close(session, false).unwrap();
     assert!(
-        registry.archives[0].id > id,
+        registry.workspace.archives[0].id > id,
         "Purged archive IDs must never be reused"
     );
 }
@@ -200,33 +200,33 @@ fn archive_transaction_failure_rolls_back_active_metadata_and_cleanup_is_retryab
     registry
         .create("Keep".into(), fixture.0.to_str().unwrap().into())
         .unwrap();
-    let id = registry.sessions[0].id;
-    registry.store.as_ref().unwrap().reject_writes();
+    let id = registry.workspace.sessions[0].id;
+    registry.persistence.store().unwrap().reject_writes();
     assert!(registry.close(id, false).is_err());
-    assert_eq!(registry.sessions[0].id, id);
-    assert!(registry.archives.is_empty());
+    assert_eq!(registry.workspace.sessions[0].id, id);
+    assert!(registry.workspace.archives.is_empty());
     drop(registry);
     let mut registry = fixture.open();
     registry.close(id, false).unwrap();
-    let archive = registry.archives[0].id;
+    let archive = registry.workspace.archives[0].id;
     // A symlink under application data must not redirect cleanup into user files.
     let work = fixture.0.join("work");
     std::fs::create_dir(&work).unwrap();
     std::fs::write(work.join("1.txt"), "untouched").unwrap();
     std::os::unix::fs::symlink(&work, fixture.0.join("terminal-history")).unwrap();
     assert!(registry.purge_archive(archive, true).is_err());
-    assert!(registry.archives[0].purging);
+    assert!(registry.workspace.archives[0].purging);
     assert!(registry.restore_archive(archive).is_err());
     drop(registry);
     let mut registry = fixture.open();
-    assert!(registry.archive_cleanup_error.is_some());
+    assert!(registry.runtime.archive_cleanup_error.is_some());
     assert_eq!(
         std::fs::read_to_string(work.join("1.txt")).unwrap(),
         "untouched"
     );
     std::fs::remove_file(fixture.0.join("terminal-history")).unwrap();
     registry.purge_archive(archive, true).unwrap();
-    assert!(registry.archives.is_empty());
+    assert!(registry.workspace.archives.is_empty());
 }
 
 #[test]
@@ -236,32 +236,32 @@ fn startup_and_new_archives_prune_expired_entries_without_touching_recent_or_act
     registry
         .create("First".into(), fixture.0.to_str().unwrap().into())
         .unwrap();
-    let first = registry.sessions[0].id;
+    let first = registry.workspace.sessions[0].id;
     registry.close(first, false).unwrap();
-    registry.archives[0].archived_at = now().unwrap() - RETENTION_SECONDS;
+    registry.workspace.archives[0].archived_at = now().unwrap() - RETENTION_SECONDS;
     registry.persist().unwrap();
     drop(registry);
     let mut registry = fixture.open();
-    assert!(registry.archives.is_empty());
+    assert!(registry.workspace.archives.is_empty());
     registry
         .create("Second".into(), fixture.0.to_str().unwrap().into())
         .unwrap();
-    let second = registry.sessions[0].id;
+    let second = registry.workspace.sessions[0].id;
     registry.close(second, false).unwrap();
-    registry.archives[0].archived_at = now().unwrap() - RETENTION_SECONDS;
+    registry.workspace.archives[0].archived_at = now().unwrap() - RETENTION_SECONDS;
     registry.persist().unwrap();
     registry
         .create("Still active".into(), fixture.0.to_str().unwrap().into())
         .unwrap();
-    let active = registry.sessions[0].id;
-    let tab = registry.sessions[0].tabs[0].id;
+    let active = registry.workspace.sessions[0].id;
+    let tab = registry.workspace.sessions[0].tabs[0].id;
     registry.delete_tab(tab, false).unwrap();
-    assert_eq!(registry.archives.len(), 1);
+    assert_eq!(registry.workspace.archives.len(), 1);
     assert!(matches!(
-        registry.archives[0].item,
+        registry.workspace.archives[0].item,
         ArchivedItem::Tab { .. }
     ));
-    assert_eq!(registry.sessions[0].id, active);
+    assert_eq!(registry.workspace.sessions[0].id, active);
 }
 
 #[test]
@@ -271,10 +271,10 @@ fn restores_legacy_codex_archive_with_new_wrapper_and_original_association() {
     registry
         .create("Saved".into(), fixture.0.to_str().unwrap().into())
         .unwrap();
-    let session = registry.sessions[0].id;
+    let session = registry.workspace.sessions[0].id;
     registry.create_plugin_tab(session, "Codex".into(), "terminal".into(), 1,
         serde_json::json!({"executable":"dcodex","args":["--no-restart"],"env":{"CUSTOM":"keep"}})).unwrap();
-    let tab = registry.next_tab_id;
+    let tab = registry.workspace.next_tab_id;
     let mapping = fixture.0.join("codex-sessions").join(session.to_string());
     std::fs::create_dir_all(&mapping).unwrap();
     std::fs::write(
@@ -283,14 +283,14 @@ fn restores_legacy_codex_archive_with_new_wrapper_and_original_association() {
     )
     .unwrap();
     registry.delete_tab(tab, false).unwrap();
-    let archive = registry.archives[0].id;
+    let archive = registry.workspace.archives[0].id;
     drop(registry);
     let db = rusqlite::Connection::open(fixture.0.join("workspaces.sqlite3")).unwrap();
     db.execute_batch("PRAGMA user_version=7;").unwrap();
     drop(db);
     let mut registry = fixture.open();
     registry.restore_archive(archive).unwrap();
-    let restored = registry.sessions[0]
+    let restored = registry.workspace.sessions[0]
         .tabs
         .iter()
         .find(|t| t.id == tab)
@@ -302,7 +302,7 @@ fn restores_legacy_codex_archive_with_new_wrapper_and_original_association() {
         std::fs::read(mapping.join(format!("{tab}.json"))).unwrap(),
         b"original conversation mapping"
     );
-    assert!(registry.terminals.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
 }
 
 #[cfg(unix)]
@@ -316,8 +316,8 @@ fn lifecycle_scripts_block_failures_preserve_context_and_run_on_expiry() {
             fixture.0.to_string_lossy().into_owned(),
         )
         .unwrap();
-    let session = registry.sessions[0].id;
-    let project = registry.sessions[0].project_id;
+    let session = registry.workspace.sessions[0].id;
+    let project = registry.workspace.sessions[0].project_id;
     let config_dir = fixture.0.join("config");
     let path = crate::actions::project_path(&config_dir, project);
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -332,8 +332,8 @@ fn lifecycle_scripts_block_failures_preserve_context_and_run_on_expiry() {
         .err()
         .unwrap()
         .contains("code 7"));
-    assert!(registry.sessions.iter().any(|s| s.id == session));
-    assert!(registry.archives.is_empty());
+    assert!(registry.workspace.sessions.iter().any(|s| s.id == session));
+    assert!(registry.workspace.archives.is_empty());
     write(
         "printf '%s\\n' \"$SESSION_NAME\" \"$ONGLEET_SESSION_EVENT\" > hook-context",
         "exit 8",
@@ -343,27 +343,28 @@ fn lifecycle_scripts_block_failures_preserve_context_and_run_on_expiry() {
         std::fs::read_to_string(fixture.0.join("hook-context")).unwrap(),
         "Literal $(false)\nbeforeArchive\n"
     );
-    let id = registry.archives[0].id;
+    let id = registry.workspace.archives[0].id;
     assert!(registry.purge_archive(id, false).is_err());
     assert!(registry
         .purge_archive(id, true)
         .err()
         .unwrap()
         .contains("code 8"));
-    assert!(!registry.archives[0].purging);
+    assert!(!registry.workspace.archives[0].purging);
     registry.restore_archive(id).unwrap();
     registry.close(session, true).unwrap();
-    let timestamp = registry.archives[0].archived_at + RETENTION_SECONDS;
+    let timestamp = registry.workspace.archives[0].archived_at + RETENTION_SECONDS;
     assert!(registry.purge_expired_archives(timestamp).is_err());
-    assert_eq!(registry.archives.len(), 1);
-    registry.archives[0].archived_at = 0;
+    assert_eq!(registry.workspace.archives.len(), 1);
+    registry.workspace.archives[0].archived_at = 0;
     registry.persist().unwrap();
     drop(registry);
     let mut registry = SessionRegistry::open_with(&fixture.0, crate::system::services()).unwrap();
-    assert_eq!(registry.archives.len(), 1);
+    assert_eq!(registry.workspace.archives.len(), 1);
     registry.set_actions_directory(config_dir);
-    assert_eq!(registry.archives.len(), 1);
+    assert_eq!(registry.workspace.archives.len(), 1);
     assert!(registry
+        .runtime
         .archive_cleanup_error
         .as_ref()
         .unwrap()
@@ -374,5 +375,5 @@ fn lifecycle_scripts_block_failures_preserve_context_and_run_on_expiry() {
         std::fs::read_to_string(fixture.0.join("deleted")).unwrap(),
         "beforeDelete"
     );
-    assert!(registry.archives.is_empty());
+    assert!(registry.workspace.archives.is_empty());
 }

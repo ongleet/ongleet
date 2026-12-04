@@ -1,4 +1,5 @@
 use super::*;
+use crate::application::lifecycle as cleanup;
 use crate::terminal_session::{Output, Status};
 use std::collections::BTreeMap;
 use std::{
@@ -44,11 +45,11 @@ fn shared_session_close_runs_hook_without_lock_and_preserves_archive_identity() 
     let data = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("Closing".into(), data.path()).unwrap();
-    let session = registry.sessions[0].id;
-    let project = registry.sessions[0].project_id;
-    let tab = registry.sessions[0].tabs[0].id;
+    let session = registry.workspace.sessions[0].id;
+    let project = registry.workspace.sessions[0].project_id;
+    let tab = registry.workspace.sessions[0].tabs[0].id;
     registry.create("Unrelated".into(), data.path()).unwrap();
-    let other = registry.sessions[1].tabs[0].id;
+    let other = registry.workspace.sessions[1].tabs[0].id;
     let config = data.0.join("config");
     let script = r#"python3 -c 'from pathlib import Path; import time; Path("hook-ready").touch();
 while not Path("hook-release").exists(): time.sleep(0.01)'"#;
@@ -97,6 +98,7 @@ while not Path("hook-release").exists(): time.sleep(0.01)'"#;
         shared
             .lock()
             .unwrap()
+            .runtime
             .terminals
             .get_mut(&tab)
             .unwrap()
@@ -107,13 +109,17 @@ while not Path("hook-release").exists(): time.sleep(0.01)'"#;
     drop(release);
     worker.join().unwrap().unwrap();
     let mut registry = shared.lock().unwrap();
-    assert!(!registry.terminals.contains_key(&tab));
-    assert_eq!(registry.archives.len(), 2);
-    assert_ne!(registry.archives[0].id, registry.archives[1].id);
-    let archived = registry.archives.iter().find(|archive| matches!(&archive.item, archives::ArchivedItem::Session { session: saved, .. } if saved.id == session)).unwrap().id;
+    assert!(!registry.runtime.terminals.contains_key(&tab));
+    assert_eq!(registry.workspace.archives.len(), 2);
+    assert_ne!(
+        registry.workspace.archives[0].id,
+        registry.workspace.archives[1].id
+    );
+    let archived = registry.workspace.archives.iter().find(|archive| matches!(&archive.item, archives::ArchivedItem::Session { session: saved, .. } if saved.id == session)).unwrap().id;
     registry.restore_archive(archived).unwrap();
     assert!(
         registry
+            .workspace
             .sessions
             .iter()
             .find(|saved| saved.id == session)
@@ -131,20 +137,23 @@ fn shared_shutdown_preserves_live_restart_set_and_stop_revalidates_runtime() {
     registry
         .create("Restart after Quit".into(), data.path())
         .unwrap();
-    let tab = registry.sessions[0].tabs[0].id;
+    let tab = registry.workspace.sessions[0].tabs[0].id;
     let (channel, receive) = output();
     let terminal = start_test(&mut registry, tab, data.path(), channel);
     assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
-    registry.sdk_attachments.insert(tab, "current".into());
+    registry
+        .runtime
+        .sdk_attachments
+        .insert(tab, "current".into());
     let shared = std::sync::Arc::new(std::sync::Mutex::new(registry));
     assert!(cleanup::stop_terminal(&shared, tab, terminal, "stale").is_err());
     assert!(cleanup::stop_terminal(&shared, tab, terminal + 1, "current").is_err());
     cleanup::stop_terminal(&shared, tab, terminal, "current").unwrap();
     {
         let mut registry = shared.lock().unwrap();
-        assert!(registry.terminals.is_empty());
-        assert!(registry.sessions[0].tabs[0].is_open);
-        assert!(!registry.sessions[0].tabs[0].resume_on_start);
+        assert!(registry.runtime.terminals.is_empty());
+        assert!(registry.workspace.sessions[0].tabs[0].is_open);
+        assert!(!registry.workspace.sessions[0].tabs[0].resume_on_start);
         let (channel, receive) = output();
         let replacement = start_test(&mut registry, tab, data.path(), channel);
         assert_eq!(read_cwd(&registry, tab, &receive), data.path());
@@ -157,6 +166,7 @@ fn shared_shutdown_preserves_live_restart_set_and_stop_revalidates_runtime() {
         shared
             .lock()
             .unwrap()
+            .runtime
             .terminals
             .get_mut(&tab)
             .unwrap()
@@ -165,11 +175,11 @@ fn shared_shutdown_preserves_live_restart_set_and_stop_revalidates_runtime() {
         Status::Running
     ));
     cleanup::shutdown(&shared, true).unwrap();
-    assert!(shared.lock().unwrap().terminals.is_empty());
+    assert!(shared.lock().unwrap().runtime.terminals.is_empty());
     drop(shared);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    assert!(restored.sessions[0].tabs[0].resume_on_start);
-    assert!(restored.terminals.is_empty());
+    assert!(restored.workspace.sessions[0].tabs[0].resume_on_start);
+    assert!(restored.runtime.terminals.is_empty());
 }
 
 #[cfg(unix)]
@@ -180,14 +190,14 @@ fn interrupted_close_cleanup_keeps_durable_stop_intent() {
     registry
         .create("Interrupted close".into(), data.path())
         .unwrap();
-    let tab = registry.sessions[0].tabs[0].id;
+    let tab = registry.workspace.sessions[0].tabs[0].id;
     let (channel, receive) = output();
     let terminal = start_test(&mut registry, tab, data.path(), channel);
     assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
     // Hold the job completion boundary open to exercise an actual cleanup
     // timeout, without spawning a deliberately uncooperative child process.
     let job = std::sync::Arc::new(crate::plugins::Job::default());
-    registry.plugin_jobs.insert(tab, job.clone());
+    registry.runtime.plugin_jobs.insert(tab, job.clone());
     let shared = std::sync::Arc::new(std::sync::Mutex::new(registry));
     assert!(cleanup::close_tab(&shared, tab, true, false)
         .err()
@@ -200,20 +210,26 @@ fn interrupted_close_cleanup_keeps_durable_stop_intent() {
         .into_inner()
         .unwrap();
     assert!(matches!(
-        registry.terminals.get_mut(&tab).unwrap().status().unwrap(),
+        registry
+            .runtime
+            .terminals
+            .get_mut(&tab)
+            .unwrap()
+            .status()
+            .unwrap(),
         Status::Running
     ));
-    assert!(registry.sessions[0].tabs[0].is_open);
-    assert!(!registry.sessions[0].tabs[0].resume_on_start);
+    assert!(registry.workspace.sessions[0].tabs[0].is_open);
+    assert!(!registry.workspace.sessions[0].tabs[0].resume_on_start);
     // Dropping the owner cleans up the PTY; loading the interrupted transition
     // must not restore its former automatic restart eligibility.
     job.finished.store(true, Ordering::Release);
     drop(registry);
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    assert!(registry.sessions[0].tabs[0].is_open);
-    assert!(!registry.sessions[0].tabs[0].resume_on_start);
+    assert!(registry.workspace.sessions[0].tabs[0].is_open);
+    assert!(!registry.workspace.sessions[0].tabs[0].resume_on_start);
     registry.close_tab(tab, false).unwrap();
-    assert!(!registry.sessions[0].tabs[0].is_open);
+    assert!(!registry.workspace.sessions[0].tabs[0].is_open);
 }
 
 #[cfg(unix)]
@@ -225,8 +241,8 @@ fn failed_close_finalization_retains_stopped_definitions_for_retry() {
         registry
             .create("Retry closure".into(), data.path())
             .unwrap();
-        let session = registry.sessions[0].id;
-        let tab = registry.sessions[0].tabs[0].id;
+        let session = registry.workspace.sessions[0].id;
+        let tab = registry.workspace.sessions[0].tabs[0].id;
         let (channel, receive) = output();
         let terminal = start_test(&mut registry, tab, data.path(), channel);
         assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
@@ -249,31 +265,34 @@ fn failed_close_finalization_retains_stopped_definitions_for_retry() {
             .err()
             .unwrap()
             .contains("injected close finalization failure"));
-        assert!(!registry.terminals.contains_key(&tab), "{operation}");
-        assert!(registry.sessions[0].tabs[0].is_open);
-        assert!(!registry.sessions[0].tabs[0].resume_on_start);
-        assert!(registry.archives.is_empty());
+        assert!(
+            !registry.runtime.terminals.contains_key(&tab),
+            "{operation}"
+        );
+        assert!(registry.workspace.sessions[0].tabs[0].is_open);
+        assert!(!registry.workspace.sessions[0].tabs[0].resume_on_start);
+        assert!(registry.workspace.archives.is_empty());
         drop(registry);
         let mut registry = SessionRegistry::open(&data.0).unwrap();
-        assert!(registry.sessions[0].tabs[0].is_open);
-        assert!(!registry.sessions[0].tabs[0].resume_on_start);
+        assert!(registry.workspace.sessions[0].tabs[0].is_open);
+        assert!(!registry.workspace.sessions[0].tabs[0].resume_on_start);
         connection
             .execute_batch("DROP TRIGGER reject_final_close;")
             .unwrap();
         match operation {
             "close-tab" => {
                 registry.close_tab(tab, false).unwrap();
-                assert!(!registry.sessions[0].tabs[0].is_open);
+                assert!(!registry.workspace.sessions[0].tabs[0].is_open);
             }
             "delete-tab" => {
                 registry.delete_tab(tab, false).unwrap();
-                assert!(registry.sessions[0].tabs.is_empty());
-                assert_eq!(registry.archives.len(), 1);
+                assert!(registry.workspace.sessions[0].tabs.is_empty());
+                assert_eq!(registry.workspace.archives.len(), 1);
             }
             _ => {
                 registry.close(session, false).unwrap();
-                assert!(registry.sessions.is_empty());
-                assert_eq!(registry.archives.len(), 1);
+                assert!(registry.workspace.sessions.is_empty());
+                assert_eq!(registry.workspace.archives.len(), 1);
             }
         }
     }
@@ -286,12 +305,13 @@ fn failed_close_intent_preserves_live_terminals_and_restart_metadata() {
         let data = Directory::new();
         let mut registry = SessionRegistry::open(&data.0).unwrap();
         registry.create("Keep running".into(), data.path()).unwrap();
-        let session = registry.sessions[0].id;
-        let tab = registry.sessions[0].tabs[0].id;
+        let session = registry.workspace.sessions[0].id;
+        let tab = registry.workspace.sessions[0].tabs[0].id;
         let (channel, receive) = output();
         let terminal = start_test(&mut registry, tab, data.path(), channel);
         assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
         registry
+            .runtime
             .sdk_attachments
             .insert(tab, "keep-attachment".into());
         let denied = match operation {
@@ -301,11 +321,11 @@ fn failed_close_intent_preserves_live_terminals_and_restart_metadata() {
             _ => registry.close(session, false).map(|_| ()),
         };
         assert!(denied.unwrap_err().contains("confirmation"), "{operation}");
-        assert_eq!(registry.sdk_attachments[&tab], "keep-attachment");
+        assert_eq!(registry.runtime.sdk_attachments[&tab], "keep-attachment");
         assert!(
             registry
-                .store
-                .as_ref()
+                .persistence
+                .store()
                 .unwrap()
                 .load()
                 .unwrap()
@@ -314,7 +334,7 @@ fn failed_close_intent_preserves_live_terminals_and_restart_metadata() {
                 .tabs[0]
                 .resume_on_start
         );
-        registry.store.as_ref().unwrap().reject_writes();
+        registry.persistence.store().unwrap().reject_writes();
         let result = match operation {
             "stop" => registry.close_terminal_session(terminal, true),
             "close-tab" => registry.close_tab(tab, true).map(|_| ()),
@@ -322,21 +342,27 @@ fn failed_close_intent_preserves_live_terminals_and_restart_metadata() {
             _ => registry.close(session, true).map(|_| ()),
         };
         assert!(result.is_err(), "{operation}");
-        assert!(registry.terminals.contains_key(&tab), "{operation}");
+        assert!(registry.runtime.terminals.contains_key(&tab), "{operation}");
         assert!(matches!(
-            registry.terminals.get_mut(&tab).unwrap().status().unwrap(),
+            registry
+                .runtime
+                .terminals
+                .get_mut(&tab)
+                .unwrap()
+                .status()
+                .unwrap(),
             Status::Running
         ));
-        assert_eq!(registry.sdk_attachments[&tab], "keep-attachment");
-        assert!(registry.sessions[0].tabs[0].is_open);
-        assert!(registry.sessions[0].tabs[0].resume_on_start);
-        assert!(registry.archives.is_empty());
+        assert_eq!(registry.runtime.sdk_attachments[&tab], "keep-attachment");
+        assert!(registry.workspace.sessions[0].tabs[0].is_open);
+        assert!(registry.workspace.sessions[0].tabs[0].resume_on_start);
+        assert!(registry.workspace.archives.is_empty());
         // Explicit fixture cleanup bypasses persistence, which remains read-only.
         registry.terminate_session(terminal, true).unwrap();
         drop(registry);
         let restored = SessionRegistry::open(&data.0).unwrap();
-        assert!(restored.sessions[0].tabs[0].is_open);
-        assert!(restored.sessions[0].tabs[0].resume_on_start);
+        assert!(restored.workspace.sessions[0].tabs[0].is_open);
+        assert!(restored.workspace.sessions[0].tabs[0].resume_on_start);
     }
 }
 
@@ -357,9 +383,9 @@ print('CONTEXT:' + os.environ['ONGLEET_SESSION_ID'] + ':' + os.environ['ONGLEET_
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
     let mut registry = SessionRegistry::open(&directory.0).unwrap();
     registry.create("Codex".into(), directory.path()).unwrap();
-    let session = registry.sessions[0].id;
-    let tab = registry.sessions[0].tabs[0].id;
-    registry.sessions[0].tabs[0].config = serde_json::to_value(TabConfig {
+    let session = registry.workspace.sessions[0].id;
+    let tab = registry.workspace.sessions[0].tabs[0].id;
+    registry.workspace.sessions[0].tabs[0].config = serde_json::to_value(TabConfig {
         executable: Some("ong-codex".into()),
         args: vec!["--no-restart".into()],
         env: BTreeMap::from([
@@ -381,7 +407,7 @@ print('CONTEXT:' + os.environ['ONGLEET_SESSION_ID'] + ':' + os.environ['ONGLEET_
             receive.recv_timeout(Duration::from_millis(50))
         {
             bytes.extend(chunk);
-            registry.terminals[&tab].acknowledge(seq).unwrap();
+            registry.runtime.terminals[&tab].acknowledge(seq).unwrap();
         }
         if matches!(registry.status(terminal_id).unwrap(), Status::Exited { .. }) {
             break;
@@ -511,6 +537,7 @@ fn read_cwd(registry: &SessionRegistry, session: u64, receive: &mpsc::Receiver<O
         };
         collected.extend(bytes);
         registry
+            .runtime
             .terminals
             .get(&session)
             .unwrap()
@@ -543,20 +570,21 @@ fn session_navigation_keeps_independent_ptys_and_closure_requires_confirmation()
         .unwrap()
         .selected_id
         .unwrap();
-    let first_tab = registry.sessions[0].tabs[0].id;
-    let second_tab = registry.sessions[1].tabs[0].id;
+    let first_tab = registry.workspace.sessions[0].tabs[0].id;
+    let second_tab = registry.workspace.sessions[1].tabs[0].id;
     let (channel, receive) = output();
     let first_session = start_test(&mut registry, first_tab, first_directory.path(), channel);
     assert_eq!(
         read_cwd(&registry, first_tab, &receive),
         first_directory.path()
     );
-    let session_id = registry.terminals.get(&first_tab).unwrap().id;
+    let session_id = registry.runtime.terminals.get(&first_tab).unwrap().id;
     registry.select(second).unwrap();
     registry
         .update(first, "Renamed".into(), second_directory.path())
         .unwrap();
     registry
+        .runtime
         .terminals
         .get(&first_tab)
         .unwrap()
@@ -574,9 +602,13 @@ fn session_navigation_keeps_independent_ptys_and_closure_requires_confirmation()
     let second_session = start_test(&mut registry, second_tab, second_directory.path(), channel);
     assert_ne!(first_session, second_session);
     registry.select(first).unwrap();
-    assert_eq!(registry.terminals.get(&first_tab).unwrap().id, session_id);
+    assert_eq!(
+        registry.runtime.terminals.get(&first_tab).unwrap().id,
+        session_id
+    );
     assert!(matches!(
         registry
+            .runtime
             .terminals
             .get_mut(&first_tab)
             .unwrap()
@@ -590,6 +622,7 @@ fn session_navigation_keeps_independent_ptys_and_closure_requires_confirmation()
     registry.close(first, true).unwrap();
     assert!(matches!(
         registry
+            .runtime
             .terminals
             .get_mut(&second_tab)
             .unwrap()
@@ -599,7 +632,7 @@ fn session_navigation_keeps_independent_ptys_and_closure_requires_confirmation()
     ));
     assert_eq!(registry.snapshot().selected_id, Some(second));
     registry.shutdown(true).unwrap();
-    assert!(registry.terminals.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
     assert!(first_directory.0.is_dir() && second_directory.0.is_dir());
 }
 
@@ -612,47 +645,50 @@ fn tab_order_names_selection_and_last_tab_close_are_session_local() {
         .unwrap()
         .selected_id
         .unwrap();
-    let a = registry.sessions[0].tabs[0].id;
+    let a = registry.workspace.sessions[0].tabs[0].id;
     registry.create_tab(first).unwrap();
-    let b = registry.sessions[0].selected_tab_id.unwrap();
+    let b = registry.workspace.sessions[0].selected_tab_id.unwrap();
     let second = registry
         .create("Second".into(), directory.path())
         .unwrap()
         .selected_id
         .unwrap();
-    let c = registry.sessions[1].selected_tab_id.unwrap();
+    let c = registry.workspace.sessions[1].selected_tab_id.unwrap();
     assert!(a != b && b != c && a != c);
     registry.rename_tab(a, "Shell".into()).unwrap();
     assert!(registry.rename_tab(a, " ".into()).is_err());
     registry.select_tab(a).unwrap();
     registry.reorder_tab(a, 1).unwrap();
     assert_eq!(
-        registry.sessions[0]
+        registry.workspace.sessions[0]
             .tabs
             .iter()
             .map(|t| (t.id, t.display_order))
             .collect::<Vec<_>>(),
         vec![(b, 0), (a, 1)]
     );
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(a));
-    assert_eq!(registry.sessions[1].selected_tab_id, Some(c));
-    assert_eq!(registry.selected_id, Some(second));
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(a));
+    assert_eq!(registry.workspace.sessions[1].selected_tab_id, Some(c));
+    assert_eq!(registry.workspace.selected_id, Some(second));
     registry.select(first).unwrap();
-    assert_eq!(registry.sessions[0].tabs[1].name, "Shell");
+    assert_eq!(registry.workspace.sessions[0].tabs[1].name, "Shell");
     assert!(registry.reorder_tab(a, 9).is_err());
     registry.close_tab(a, false).unwrap();
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(b));
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(b));
     registry.close_tab(b, false).unwrap();
-    assert!(registry.sessions[0].tabs.iter().all(|tab| !tab.is_open));
+    assert!(registry.workspace.sessions[0]
+        .tabs
+        .iter()
+        .all(|tab| !tab.is_open));
     assert_eq!(
-        registry.sessions[0].tabs.len(),
+        registry.workspace.sessions[0].tabs.len(),
         2,
         "Closing tabs must retain their definitions"
     );
-    assert_eq!(registry.sessions[0].selected_tab_id, None);
-    assert_eq!(registry.sessions[1].tabs[0].id, c);
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, None);
+    assert_eq!(registry.workspace.sessions[1].tabs[0].id, c);
     registry.create_tab(first).unwrap();
-    assert!(registry.sessions[0].selected_tab_id.unwrap() > c);
+    assert!(registry.workspace.sessions[0].selected_tab_id.unwrap() > c);
 }
 
 #[cfg(unix)]
@@ -665,9 +701,9 @@ fn sibling_ptys_survive_tab_changes_and_session_close_preflights_all_sessions() 
         .unwrap()
         .selected_id
         .unwrap();
-    let a = registry.sessions[0].tabs[0].id;
+    let a = registry.workspace.sessions[0].tabs[0].id;
     registry.create_tab(session).unwrap();
-    let b = registry.sessions[0].selected_tab_id.unwrap();
+    let b = registry.workspace.sessions[0].selected_tab_id.unwrap();
     let (channel, receive_a) = output();
     let session_a = start_test(&mut registry, a, directory.path(), channel);
     assert_eq!(read_cwd(&registry, a, &receive_a), directory.path());
@@ -684,32 +720,47 @@ fn sibling_ptys_survive_tab_changes_and_session_close_preflights_all_sessions() 
     assert!(registry.close_tab(a, false).is_err());
     assert!(registry.delete_tab(a, false).is_err());
     for (tab, session) in [(a, session_a), (b, session_b)] {
-        assert_eq!(registry.terminals[&tab].id, session);
+        assert_eq!(registry.runtime.terminals[&tab].id, session);
         assert!(matches!(
-            registry.terminals.get_mut(&tab).unwrap().status().unwrap(),
+            registry
+                .runtime
+                .terminals
+                .get_mut(&tab)
+                .unwrap()
+                .status()
+                .unwrap(),
             Status::Running
         ));
     }
     registry.delete_tab(a, true).unwrap();
-    assert!(registry.sessions[0].tabs.iter().all(|tab| tab.id != a));
-    assert!(!registry.terminals.contains_key(&a));
+    assert!(registry.workspace.sessions[0]
+        .tabs
+        .iter()
+        .all(|tab| tab.id != a));
+    assert!(!registry.runtime.terminals.contains_key(&a));
     assert!(matches!(
-        registry.terminals.get_mut(&b).unwrap().status().unwrap(),
+        registry
+            .runtime
+            .terminals
+            .get_mut(&b)
+            .unwrap()
+            .status()
+            .unwrap(),
         Status::Running
     ));
     registry.close(session, true).unwrap();
-    assert!(registry.terminals.is_empty());
-    assert!(registry.sessions.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
+    assert!(registry.workspace.sessions.is_empty());
     // Archival preserves observed running flags, without resurrecting PTYs in Rust.
-    let tab_archive = registry.archives[0].id;
-    let session_archive = registry.archives[1].id;
+    let tab_archive = registry.workspace.archives[0].id;
+    let session_archive = registry.workspace.archives[1].id;
     registry.restore_archive(session_archive).unwrap();
     registry.restore_archive(tab_archive).unwrap();
-    assert!(registry.sessions[0]
+    assert!(registry.workspace.sessions[0]
         .tabs
         .iter()
         .all(|tab| tab.resume_on_start));
-    assert!(registry.terminals.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
     assert!(directory.0.is_dir());
 }
 
@@ -721,7 +772,7 @@ fn read_line(registry: &SessionRegistry, tab: u64, receive: &mpsc::Receiver<Outp
             panic!("Expected fixture output")
         };
         collected.extend(bytes);
-        registry.terminals[&tab].acknowledge(seq).unwrap();
+        registry.runtime.terminals[&tab].acknowledge(seq).unwrap();
         if collected.ends_with(b"\n") {
             return String::from_utf8(collected).unwrap().trim().to_owned();
         }
@@ -739,7 +790,7 @@ fn tab_config_launches_direct_args_overrides_default_directory_and_explicit_shel
         .unwrap()
         .selected_id
         .unwrap();
-    let a = registry.sessions[0].tabs[0].id;
+    let a = registry.workspace.sessions[0].tabs[0].id;
     let mut config = TabConfig {
             executable: Some("python3".into()),
             args: vec!["-u".into(), "-c".into(), "import os,sys,json,time; print(json.dumps([os.getcwd(),sys.argv[1],os.environ['TAB_VALUE'],'PATH' in os.environ,os.environ['ONGLEET_SESSION_ID'],os.environ['ONGLEET_PROJECT_ID'],os.environ['ONGLEET_TAB_ID']]),flush=True); input(); print(os.getcwd(),flush=True); time.sleep(60)".into(), "literal; echo $(shell-syntax)".into()],
@@ -758,14 +809,14 @@ fn tab_config_launches_direct_args_overrides_default_directory_and_explicit_shel
             "explicit",
             true,
             session.to_string(),
-            registry.sessions[0].project_id.to_string(),
+            registry.workspace.sessions[0].project_id.to_string(),
             a.to_string()
         ])
     );
     registry
         .update(session, "Updated".into(), new_directory.path())
         .unwrap();
-    registry.terminals[&a]
+    registry.runtime.terminals[&a]
         .queue_input(b"\n".to_vec())
         .unwrap()
         .recv_timeout(Duration::from_secs(5))
@@ -773,7 +824,7 @@ fn tab_config_launches_direct_args_overrides_default_directory_and_explicit_shel
         .unwrap();
     assert_eq!(read_cwd(&registry, a, &receive), old_directory.path());
     registry.create_tab(session).unwrap();
-    let b = registry.sessions[0].selected_tab_id.unwrap();
+    let b = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry.configure_tab(b, config.clone()).unwrap();
     let (channel, receive) = output();
     registry.start(b, 80, 24, channel).unwrap();
@@ -782,20 +833,20 @@ fn tab_config_launches_direct_args_overrides_default_directory_and_explicit_shel
     assert_eq!(payload[0], new_directory.path());
     config.cwd_override = Some(old_directory.path());
     registry.create_tab(session).unwrap();
-    let c = registry.sessions[0].selected_tab_id.unwrap();
+    let c = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry.configure_tab(c, config).unwrap();
     let (channel, receive) = output();
     registry.start(c, 80, 24, channel).unwrap();
     let payload: serde_json::Value =
         serde_json::from_str(&read_line(&registry, c, &receive)).unwrap();
     assert_eq!(payload[0], old_directory.path());
-    let saved_env = registry.sessions[0].tabs[0].terminal_config().env;
+    let saved_env = registry.workspace.sessions[0].tabs[0].terminal_config().env;
     assert_eq!(saved_env.len(), 4);
     assert_eq!(saved_env["ONGLEET_SESSION_ID"], "999");
     assert_eq!(saved_env["ONGLEET_PROJECT_ID"], "999");
     assert_eq!(saved_env["ONGLEET_TAB_ID"], "999");
     registry.create_tab(session).unwrap();
-    let d = registry.sessions[0].selected_tab_id.unwrap();
+    let d = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry
         .configure_tab(
             d,
@@ -883,7 +934,7 @@ fn reload_connect_reuses_live_session_and_never_starts_stopped_tabs() {
         .unwrap();
     assert_eq!(connection.id, first);
     assert!(connection.replay);
-    assert_eq!(registry.terminals.len(), 1);
+    assert_eq!(registry.runtime.terminals.len(), 1);
     assert_eq!(registry.snapshot().selected_id, Some(session));
     registry.shutdown(true).unwrap();
 }
@@ -928,7 +979,7 @@ fn yaml_types_reload_without_changing_existing_openings() {
     assert_eq!(fs::read_to_string(&config_path).unwrap(), "invalid: [");
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    let saved = restored.sessions[0]
+    let saved = restored.workspace.sessions[0]
         .tabs
         .iter()
         .find(|t| t.id == second)
@@ -950,7 +1001,7 @@ fn sqlite_roundtrip_restores_definitions_openings_selection_and_only_running_res
             .unwrap()
             .selected_id
             .unwrap();
-        live = registry.sessions[0].selected_tab_id.unwrap();
+        live = registry.workspace.sessions[0].selected_tab_id.unwrap();
         registry
             .rename_tab(live, "Development server".into())
             .unwrap();
@@ -958,7 +1009,7 @@ fn sqlite_roundtrip_restores_definitions_openings_selection_and_only_running_res
         start_test(&mut registry, live, directory.path(), channel);
         assert_eq!(read_cwd(&registry, live, &receive), directory.path());
         registry.create_tab(session).unwrap();
-        stopped = registry.sessions[0].selected_tab_id.unwrap();
+        stopped = registry.workspace.sessions[0].selected_tab_id.unwrap();
         registry
             .configure_tab(
                 stopped,
@@ -971,7 +1022,7 @@ fn sqlite_roundtrip_restores_definitions_openings_selection_and_only_running_res
             )
             .unwrap();
         registry.create_tab(session).unwrap();
-        closed = registry.sessions[0].selected_tab_id.unwrap();
+        closed = registry.workspace.sessions[0].selected_tab_id.unwrap();
         registry
             .rename_tab(closed, "Available later".into())
             .unwrap();
@@ -989,10 +1040,15 @@ fn sqlite_roundtrip_restores_definitions_openings_selection_and_only_running_res
     let mut restored = SessionRegistry::open(&data.0).unwrap();
     assert_eq!(serde_json::to_value(restored.snapshot()).unwrap(), expected);
     assert!(
-        restored.terminals.is_empty(),
+        restored.runtime.terminals.is_empty(),
         "Loading metadata must not itself spawn disconnected PTYs"
     );
-    let saved = restored.sessions.iter().find(|w| w.id == session).unwrap();
+    let saved = restored
+        .workspace
+        .sessions
+        .iter()
+        .find(|w| w.id == session)
+        .unwrap();
     assert_eq!(saved.selected_tab_id, Some(live));
     assert!(
         saved
@@ -1027,6 +1083,7 @@ fn sqlite_roundtrip_restores_definitions_openings_selection_and_only_running_res
     restored.open_tab(closed).unwrap();
     assert!(
         restored
+            .workspace
             .sessions
             .iter()
             .find(|w| w.id == session)
@@ -1037,11 +1094,13 @@ fn sqlite_roundtrip_restores_definitions_openings_selection_and_only_running_res
             .unwrap()
             .resume_on_start
     );
-    let old_max = restored.next_tab_id;
+    let old_max = restored.workspace.next_tab_id;
     restored.close(session, false).unwrap();
-    restored.create_tab(restored.sessions[0].id).unwrap();
+    restored
+        .create_tab(restored.workspace.sessions[0].id)
+        .unwrap();
     assert!(
-        restored.next_tab_id > old_max,
+        restored.workspace.next_tab_id > old_max,
         "Stable IDs cannot be reused after deletion and restart"
     );
 }
@@ -1056,7 +1115,7 @@ fn failed_terminal_spawn_keeps_startup_intent_across_restart() {
         registry
             .create("Retry launch".into(), directory.path())
             .unwrap();
-        tab = registry.sessions[0].tabs[0].id;
+        tab = registry.workspace.sessions[0].tabs[0].id;
         registry
             .configure_tab(
                 tab,
@@ -1077,14 +1136,14 @@ fn failed_terminal_spawn_keeps_startup_intent_across_restart() {
         registry.shutdown(true).unwrap();
     }
     let mut restored = SessionRegistry::open(&data.0).unwrap();
-    assert!(restored.sessions[0].tabs[0].resume_on_start);
-    assert!(restored.terminals.is_empty());
+    assert!(restored.workspace.sessions[0].tabs[0].resume_on_start);
+    assert!(restored.runtime.terminals.is_empty());
     // Explicitly closing the failed opening still cancels its startup intent.
     restored.close_tab(tab, false).unwrap();
     restored.shutdown(true).unwrap();
     drop(restored);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    assert!(!restored.sessions[0].tabs[0].resume_on_start);
+    assert!(!restored.workspace.sessions[0].tabs[0].resume_on_start);
 }
 
 #[cfg(unix)]
@@ -1100,8 +1159,8 @@ fn codex_launch_failure_retries_saved_conversation_after_restart_unless_explicit
             registry
                 .create("Codex retry".into(), commands.path())
                 .unwrap();
-            let session = registry.sessions[0].id;
-            tab = registry.sessions[0].tabs[0].id;
+            let session = registry.workspace.sessions[0].id;
+            tab = registry.workspace.sessions[0].tabs[0].id;
             let mapping = data.0.join(format!("codex-sessions/{session}/{tab}.json"));
             fs::create_dir_all(mapping.parent().unwrap()).unwrap();
             fs::write(
@@ -1129,7 +1188,7 @@ fn codex_launch_failure_retries_saved_conversation_after_restart_unless_explicit
                     receive.recv_timeout(Duration::from_millis(20))
                 {
                     bytes.extend(chunk);
-                    registry.terminals[&tab].acknowledge(seq).unwrap();
+                    registry.runtime.terminals[&tab].acknowledge(seq).unwrap();
                 }
                 if matches!(registry.status(terminal).unwrap(), Status::Exited { .. })
                     && String::from_utf8_lossy(&bytes).contains("Cannot start Codex")
@@ -1142,7 +1201,7 @@ fn codex_launch_failure_retries_saved_conversation_after_restart_unless_explicit
                     String::from_utf8_lossy(&bytes)
                 );
             }
-            assert!(registry.sessions[0].tabs[0].resume_on_start);
+            assert!(registry.workspace.sessions[0].tabs[0].resume_on_start);
             if explicitly_stop {
                 registry.close_terminal_session(terminal, true).unwrap();
             }
@@ -1152,13 +1211,13 @@ fn codex_launch_failure_retries_saved_conversation_after_restart_unless_explicit
         fs::write(&fake, "#!/bin/sh\nprintf 'ARG:%s\\n' \"$@\"\n").unwrap();
         fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
         let mut restored = SessionRegistry::open(&data.0).unwrap();
-        let retry = restored.sessions[0].tabs[0].resume_on_start;
+        let retry = restored.workspace.sessions[0].tabs[0].resume_on_start;
         assert_eq!(retry, !explicitly_stop);
         let (channel, receive) = output();
         let attachment = restored.connect(tab, 80, 24, channel, retry).unwrap();
         if explicitly_stop {
             assert!(attachment.is_none());
-            assert!(restored.terminals.is_empty());
+            assert!(restored.runtime.terminals.is_empty());
         } else {
             let terminal = attachment.unwrap().id;
             let deadline = std::time::Instant::now() + Duration::from_secs(5);
@@ -1168,7 +1227,7 @@ fn codex_launch_failure_retries_saved_conversation_after_restart_unless_explicit
                     receive.recv_timeout(Duration::from_millis(20))
                 {
                     bytes.extend(chunk);
-                    restored.terminals[&tab].acknowledge(seq).unwrap();
+                    restored.runtime.terminals[&tab].acknowledge(seq).unwrap();
                 }
                 let status = restored.status(terminal).unwrap();
                 if matches!(status, Status::Exited { code: 0 })
@@ -1182,7 +1241,7 @@ fn codex_launch_failure_retries_saved_conversation_after_restart_unless_explicit
                     String::from_utf8_lossy(&bytes)
                 );
             }
-            assert!(!restored.sessions[0].tabs[0].resume_on_start);
+            assert!(!restored.workspace.sessions[0].tabs[0].resume_on_start);
         }
         restored.shutdown(true).unwrap();
     }
@@ -1201,13 +1260,13 @@ fn sqlite_stop_and_natural_exit_are_not_relaunched_and_missing_directories_are_r
             .unwrap()
             .selected_id
             .unwrap();
-        stopped = registry.sessions[0].selected_tab_id.unwrap();
+        stopped = registry.workspace.sessions[0].selected_tab_id.unwrap();
         let (channel, receive) = output();
         let session = start_test(&mut registry, stopped, directory.path(), channel);
         read_cwd(&registry, stopped, &receive);
         registry.close_terminal_session(session, true).unwrap();
         registry.create_tab(session).unwrap();
-        exited = registry.sessions[0].selected_tab_id.unwrap();
+        exited = registry.workspace.sessions[0].selected_tab_id.unwrap();
         registry
             .configure_tab(
                 exited,
@@ -1233,16 +1292,25 @@ fn sqlite_stop_and_natural_exit_are_not_relaunched_and_missing_directories_are_r
     }
     fs::remove_dir(&directory.0).unwrap();
     let mut restored = SessionRegistry::open(&data.0).unwrap();
-    assert_eq!(restored.sessions[0].base_directory, directory.path());
-    assert!(restored.sessions[0].tabs.iter().all(|t| !t.resume_on_start));
-    assert!(restored.sessions[0].tabs.iter().any(|t| t.id == stopped));
+    assert_eq!(
+        restored.workspace.sessions[0].base_directory,
+        directory.path()
+    );
+    assert!(restored.workspace.sessions[0]
+        .tabs
+        .iter()
+        .all(|t| !t.resume_on_start));
+    assert!(restored.workspace.sessions[0]
+        .tabs
+        .iter()
+        .any(|t| t.id == stopped));
     let (channel, _) = output();
     assert!(restored.start(exited, 80, 24, channel).is_err());
     assert!(!directory.0.exists());
     restored
         .update(session, "Still here".into(), directory.path())
         .unwrap();
-    assert_eq!(restored.sessions[0].name, "Still here");
+    assert_eq!(restored.workspace.sessions[0].name, "Still here");
 }
 
 #[test]
@@ -1254,10 +1322,10 @@ fn sqlite_failed_writes_preserve_previous_state_and_exclusive_lock_prevents_seco
         let mut registry = SessionRegistry::open(&data.0).unwrap();
         registry.create("Keep me".into(), directory.path()).unwrap();
         assert!(SessionRegistry::open(&data.0).is_err());
-        let id = registry.sessions[0].id;
+        let id = registry.workspace.sessions[0].id;
         expected = serde_json::to_value(registry.snapshot()).unwrap();
-        registry.store.as_ref().unwrap().reject_writes();
-        let group = registry.projects[0].id;
+        registry.persistence.store().unwrap().reject_writes();
+        let group = registry.workspace.projects[0].id;
         assert!(registry.fold_project(group, true).is_err());
         assert!(registry
             .update_project(group, "Failed rename".into(), directory.path())
@@ -1284,13 +1352,13 @@ fn sqlite_transaction_rolls_back_after_partial_replacement_and_future_schema_is_
         let mut registry = SessionRegistry::open(&data.0).unwrap();
         registry.create("Keep".into(), directory.path()).unwrap();
         let expected = serde_json::to_value(registry.snapshot()).unwrap();
-        let mut invalid = registry.last_saved.clone().unwrap();
+        let mut invalid = registry.persistence.last_saved().cloned().unwrap();
         invalid.snapshot.sessions[0].name = "Must roll back".into();
         invalid
             .snapshot
             .sessions
             .push(invalid.snapshot.sessions[0].clone());
-        let store = registry.store.as_mut().unwrap();
+        let store = registry.persistence.store_mut().unwrap();
         assert!(
             store.save(&invalid).is_err(),
             "Duplicate identity should fail after earlier statements executed"
@@ -1320,8 +1388,8 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
     let directory = Directory::new();
     let mut registry = SessionRegistry::open(&directory.0).unwrap();
     registry.create("Mixed".into(), directory.path()).unwrap();
-    let session = registry.sessions[0].id;
-    let terminal = registry.sessions[0].tabs[0].id;
+    let session = registry.workspace.sessions[0].id;
+    let terminal = registry.workspace.sessions[0].tabs[0].id;
     registry
         .create_plugin_tab(
             session,
@@ -1331,7 +1399,7 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
             serde_json::json!({}),
         )
         .unwrap();
-    let files = registry.next_tab_id;
+    let files = registry.workspace.next_tab_id;
     registry
         .create_plugin_tab(
             session,
@@ -1341,7 +1409,7 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
             serde_json::json!({}),
         )
         .unwrap();
-    let pr = registry.next_tab_id;
+    let pr = registry.workspace.next_tab_id;
     registry
         .associate_pull_request(
             pr,
@@ -1372,9 +1440,12 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
             serde_json::json!({})
         )
         .is_err());
-    assert_eq!(registry.sessions[0].tabs.len(), 3);
-    assert!(!registry.sessions[0].tabs.iter().any(|t| t.resume_on_start));
-    assert!(registry.terminals.is_empty());
+    assert_eq!(registry.workspace.sessions[0].tabs.len(), 3);
+    assert!(!registry.workspace.sessions[0]
+        .tabs
+        .iter()
+        .any(|t| t.resume_on_start));
+    assert!(registry.runtime.terminals.is_empty());
     registry
         .configure_plugin_tab(
             files,
@@ -1388,7 +1459,7 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
     registry.close_tab(pr, false).unwrap();
     registry.select_tab(files).unwrap();
     // Simulate a plugin removed from a subsequent build, retaining opaque payloads.
-    let tab = registry.sessions[0]
+    let tab = registry.workspace.sessions[0]
         .tabs
         .iter_mut()
         .find(|t| t.id == terminal)
@@ -1399,7 +1470,7 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
     registry.persist().unwrap();
     drop(registry);
     let mut restored = SessionRegistry::open(&directory.0).unwrap();
-    let session = &restored.sessions[0];
+    let session = &restored.workspace.sessions[0];
     assert_eq!(session.selected_tab_id, Some(files));
     assert_eq!(session.tabs[0].id, files);
     assert_eq!(
@@ -1419,11 +1490,11 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
     assert_eq!(unknown.config_version, 7);
     assert_eq!(unknown.config["privateSetting"][0], "preserved");
     assert!(!session.tabs.iter().find(|t| t.id == pr).unwrap().is_open);
-    assert!(restored.terminals.is_empty());
+    assert!(restored.runtime.terminals.is_empty());
     assert!(restored.open_tab(terminal).is_err());
     restored.open_tab(pr).unwrap();
     assert!(
-        !restored.sessions[0]
+        !restored.workspace.sessions[0]
             .tabs
             .iter()
             .find(|t| t.id == pr)
@@ -1432,7 +1503,7 @@ fn plugin_tabs_restore_mixed_openings_and_unavailable_configuration_without_star
     );
     restored.close_tab(files, false).unwrap();
     assert!(
-        restored.sessions[0]
+        restored.workspace.sessions[0]
             .tabs
             .iter()
             .find(|t| t.id == terminal)
@@ -1454,16 +1525,19 @@ fn deleted_tab_stays_removed_after_reload_without_affecting_siblings_or_director
             .unwrap()
             .selected_id
             .unwrap();
-        sibling = registry.sessions[0].tabs[0].id;
+        sibling = registry.workspace.sessions[0].tabs[0].id;
         registry.create_tab(session).unwrap();
-        removed = registry.sessions[0].selected_tab_id.unwrap();
+        removed = registry.workspace.sessions[0].selected_tab_id.unwrap();
         registry.delete_tab(removed, false).unwrap();
-        assert_eq!(registry.sessions[0].selected_tab_id, Some(sibling));
+        assert_eq!(
+            registry.workspace.sessions[0].selected_tab_id,
+            Some(sibling)
+        );
         assert!(registry.open_tab(removed).is_err());
         assert!(registry.delete_tab(removed, false).is_err());
     }
     let mut registry = SessionRegistry::open(&directory.0).unwrap();
-    let saved = &registry.sessions[0];
+    let saved = &registry.workspace.sessions[0];
     assert_eq!(saved.id, session);
     assert_eq!(saved.tabs.len(), 1);
     assert_eq!(saved.tabs[0].id, sibling);
@@ -1483,7 +1557,7 @@ fn files_location_and_editor_restore_together_and_back_clears_only_the_editor() 
     registry
         .create("Files restore".into(), workspace.path())
         .unwrap();
-    let session = registry.sessions[0].id;
+    let session = registry.workspace.sessions[0].id;
     registry
         .create_plugin_tab(
             session,
@@ -1493,7 +1567,7 @@ fn files_location_and_editor_restore_together_and_back_clears_only_the_editor() 
             serde_json::json!({}),
         )
         .unwrap();
-    let tab = registry.next_tab_id;
+    let tab = registry.workspace.next_tab_id;
     registry
         .patch_plugin_config(
             tab,
@@ -1524,7 +1598,7 @@ fn files_location_and_editor_restore_together_and_back_clears_only_the_editor() 
     let config = &restored.open_plugin_tab(tab).unwrap().config;
     assert_eq!(config["folder"], workspace.path());
     assert!(config["editorFile"].is_null());
-    assert!(restored.terminals.is_empty());
+    assert!(restored.runtime.terminals.is_empty());
 }
 
 #[test]
@@ -1533,7 +1607,7 @@ fn plugin_namespaces_conflict_bound_owners_and_survive_archive_restart() {
     let workspace = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("SDK".into(), workspace.path()).unwrap();
-    let session = registry.sessions[0].id;
+    let session = registry.workspace.sessions[0].id;
     registry
         .create_plugin_tab(
             session,
@@ -1543,7 +1617,7 @@ fn plugin_namespaces_conflict_bound_owners_and_survive_archive_restart() {
             serde_json::json!({}),
         )
         .unwrap();
-    let tab = registry.next_tab_id;
+    let tab = registry.workspace.next_tab_id;
     let first = registry
         .replace_plugin_data(
             session,
@@ -1614,19 +1688,21 @@ fn plugin_namespaces_conflict_bound_owners_and_survive_archive_restart() {
             serde_json::json!("x".repeat(30_000))
         )
         .is_err());
-    assert!(!registry.sessions[0].plugin_data.contains_key("other"));
+    assert!(!registry.workspace.sessions[0]
+        .plugin_data
+        .contains_key("other"));
     registry.close_tab(tab, true).unwrap();
     registry.open_tab(tab).unwrap();
     registry.delete_tab(tab, true).unwrap();
-    let archive = registry.archives.last().unwrap().id;
+    let archive = registry.workspace.archives.last().unwrap().id;
     drop(registry);
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.restore_archive(archive).unwrap();
     assert_eq!(
-        registry.sessions[0].plugin_data["files"].value["shared"],
+        registry.workspace.sessions[0].plugin_data["files"].value["shared"],
         "original"
     );
-    let tab = registry.sessions[0]
+    let tab = registry.workspace.sessions[0]
         .tabs
         .iter()
         .find(|t| t.id == tab)
@@ -1648,16 +1724,16 @@ fn split_layout_preserves_selections_and_collapses_empty_groups() {
         .unwrap()
         .selected_id
         .unwrap();
-    let a = registry.sessions[0].selected_tab_id.unwrap();
+    let a = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry.create_tab(id).unwrap();
-    let b = registry.sessions[0].selected_tab_id.unwrap();
+    let b = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry
         .set_tab_layout(id, Some("right".into()), vec![b], Some(a), 0.6)
         .unwrap();
     registry.select_tab(a).unwrap();
-    assert_eq!(registry.sessions[0].layout().selected, Some(b));
+    assert_eq!(registry.workspace.sessions[0].layout().selected, Some(b));
     registry.select_tab(b).unwrap();
-    assert_eq!(registry.sessions[0].layout().selected, Some(a));
+    assert_eq!(registry.workspace.sessions[0].layout().selected, Some(a));
     assert!(registry
         .set_tab_layout(id, Some("grid".into()), vec![b], Some(a), 0.5)
         .is_err());
@@ -1669,11 +1745,11 @@ fn split_layout_preserves_selections_and_collapses_empty_groups() {
         .is_err());
     drop(registry);
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    assert_eq!(registry.sessions[0].layout().secondary, vec![b]);
-    assert_eq!(registry.sessions[0].layout().ratio, Some(0.6));
+    assert_eq!(registry.workspace.sessions[0].layout().secondary, vec![b]);
+    assert_eq!(registry.workspace.sessions[0].layout().ratio, Some(0.6));
     registry.close_tab(b, true).unwrap();
-    assert!(registry.sessions[0].layout().direction.is_none());
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(a));
+    assert!(registry.workspace.sessions[0].layout().direction.is_none());
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(a));
 }
 
 #[test]
@@ -1685,25 +1761,28 @@ fn split_layout_new_tabs_follow_active_group_without_durable_storage() {
         .unwrap()
         .selected_id
         .unwrap();
-    let a = registry.sessions[0].selected_tab_id.unwrap();
+    let a = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry.create_tab(id).unwrap();
-    let b = registry.sessions[0].selected_tab_id.unwrap();
+    let b = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry
         .set_tab_layout(id, Some("below".into()), vec![b], Some(a), 0.5)
         .unwrap();
     registry.create_tab(id).unwrap();
-    let c = registry.sessions[0].selected_tab_id.unwrap();
-    assert_eq!(registry.sessions[0].layout().secondary, vec![b, c]);
-    assert_eq!(registry.sessions[0].layout().selected, Some(a));
+    let c = registry.workspace.sessions[0].selected_tab_id.unwrap();
+    assert_eq!(
+        registry.workspace.sessions[0].layout().secondary,
+        vec![b, c]
+    );
+    assert_eq!(registry.workspace.sessions[0].layout().selected, Some(a));
     registry.select_tab(a).unwrap();
-    assert_eq!(registry.sessions[0].layout().selected, Some(c));
+    assert_eq!(registry.workspace.sessions[0].layout().selected, Some(c));
     registry
         .set_tab_layout(id, None, vec![], None, 0.5)
         .unwrap();
-    assert!(registry.sessions[0].layout().direction.is_none());
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(a));
+    assert!(registry.workspace.sessions[0].layout().direction.is_none());
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(a));
     assert_eq!(
-        registry.sessions[0]
+        registry.workspace.sessions[0]
             .tabs
             .iter()
             .map(|t| t.id)
@@ -1720,8 +1799,8 @@ fn opening_tabs_preserves_both_visible_selections_and_persists() {
     registry
         .create("Background".into(), directory.path())
         .unwrap();
-    let session = registry.sessions[0].id;
-    let first = registry.sessions[0].selected_tab_id.unwrap();
+    let session = registry.workspace.sessions[0].id;
+    let first = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry
         .create_plugin_tab(
             session,
@@ -1731,9 +1810,9 @@ fn opening_tabs_preserves_both_visible_selections_and_persists() {
             serde_json::json!({}),
         )
         .unwrap();
-    let second = registry.next_tab_id;
+    let second = registry.workspace.next_tab_id;
     assert_ne!(first, second);
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(first));
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(first));
     registry
         .set_tab_layout(
             session,
@@ -1753,18 +1832,33 @@ fn opening_tabs_preserves_both_visible_selections_and_persists() {
             serde_json::json!({}),
         )
         .unwrap();
-    let third = registry.next_tab_id;
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(second));
-    assert_eq!(registry.sessions[0].layout().selected, Some(first));
-    assert_eq!(registry.sessions[0].layout().secondary, vec![second, third]);
+    let third = registry.workspace.next_tab_id;
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(second));
+    assert_eq!(
+        registry.workspace.sessions[0].layout().selected,
+        Some(first)
+    );
+    assert_eq!(
+        registry.workspace.sessions[0].layout().secondary,
+        vec![second, third]
+    );
     registry.close_tab(third, true).unwrap();
     registry.open_tab(third).unwrap();
     registry.open_tab(first).unwrap();
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(second));
-    assert_eq!(registry.sessions[0].layout().selected, Some(first));
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(second));
+    assert_eq!(
+        registry.workspace.sessions[0].layout().selected,
+        Some(first)
+    );
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    assert_eq!(restored.sessions[0].selected_tab_id, Some(second));
-    assert_eq!(restored.sessions[0].layout().selected, Some(first));
-    assert_eq!(restored.sessions[0].layout().secondary, vec![second, third]);
+    assert_eq!(restored.workspace.sessions[0].selected_tab_id, Some(second));
+    assert_eq!(
+        restored.workspace.sessions[0].layout().selected,
+        Some(first)
+    );
+    assert_eq!(
+        restored.workspace.sessions[0].layout().secondary,
+        vec![second, third]
+    );
 }

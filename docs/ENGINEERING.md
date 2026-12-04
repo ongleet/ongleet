@@ -2,6 +2,28 @@
 
 Read the sections relevant to your change. See [stack](STACK.md), [validation](VALIDATION.md) and [full contracts](reference/ENGINEERING.md) for detail.
 
+## Workspace and runtime ownership
+
+`session::SessionRegistry` is the shared facade. It owns three distinct parts:
+`workspace::WorkspaceState` holds projects, session/tab definitions, archives,
+selection and durable sequence counters; `WorkspacePersistence` owns SQLite and
+its last committed rollback baseline; `runtime::RuntimeState` owns terminals,
+SDK attachments, watches, interactions, jobs, notifications and cleanup claims.
+
+Persistence accepts only durable state. Full-save failure restores that state;
+it cannot replace live resources or roll back process effects. Targeted commits
+update durable memory and the rollback baseline only after SQLite succeeds.
+Snapshots project runtime presentation onto a durable clone; never feed that
+projection back into persistence. Wire models remain shared for compatibility.
+
+`application/lifecycle.rs` coordinates confirmation, stop-intent persistence,
+resource reservations, off-lock worker/native cleanup and final metadata commit.
+Runtime owns identity-bound claims, job admission limits, cancellation, stale
+completion protection, terminal removal and final shutdown. The application
+service releases claims on error/timeout; durable stop intent remains committed
+after cleanup/finalization failure, allowing explicit retry. Keep the existing
+single registry mutex; this split does not make SQLite or launch work lock-free.
+
 ## Native service boundary
 
 Each GUI, CLI and helper entry point constructs `system::SystemServices` once.
@@ -125,7 +147,7 @@ Use native clipboard and Ghostty paste APIs. Validate selection mutations only o
   eligibility disabled. An interrupted close does not automatically finish on
   startup. Archive payloads capture restart flags before the stop-intent commit.
   Application shutdown keeps its separate policy of preserving the running set.
-- Shared cleanup uses `session/cleanup.rs`: reserve affected tabs/session under
+- Shared cleanup uses `application/lifecycle.rs`: reserve affected tabs/session under
   the registry mutex, cancel jobs and wait outside it, run captured archive hooks
   and PTY close tasks outside it, then revalidate ownership and finalize under
   the mutex. Mutating reserved targets returns `busy`; unrelated tabs can still

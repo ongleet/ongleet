@@ -25,7 +25,7 @@ impl SessionRegistry {
         start_if_stopped: bool,
     ) -> Result<Option<Attachment>, String> {
         self.runtime_tab(tab_id)?;
-        if let Some(session) = self.terminals.get(&tab_id) {
+        if let Some(session) = self.runtime.terminals.get(&tab_id) {
             return session.attach(output).map(Some);
         }
         if !start_if_stopped {
@@ -48,10 +48,11 @@ impl SessionRegistry {
         output: Channel<Output>,
     ) -> Result<u64, String> {
         self.ensure_tab_available(tab_id)?;
-        if self.terminals.contains_key(&tab_id) {
+        if self.runtime.terminals.contains_key(&tab_id) {
             return Err("Stop this tab's existing terminal session first".into());
         }
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
@@ -138,8 +139,8 @@ impl SessionRegistry {
             cols,
             rows,
         };
-        self.next_terminal_id += 1;
-        let id = self.next_terminal_id;
+        self.runtime.next_terminal_id += 1;
+        let id = self.runtime.next_terminal_id;
         let previous_history = if self.data_directory.is_some() {
             self.terminal_history(tab_id)?
         } else {
@@ -164,52 +165,32 @@ impl SessionRegistry {
             }
         };
         session.previous_history = previous_history;
-        self.terminals.insert(tab_id, session);
+        self.runtime.terminals.insert(tab_id, session);
         if let Err(error) = self.persist_restart_flags(vec![RestartState {
             tab_id,
             resume_on_start: true,
         }]) {
-            let mut session = self.terminals.remove(&tab_id).unwrap();
+            let mut session = self.runtime.terminals.remove(&tab_id).unwrap();
             let _ = session.close();
             return Err(error);
         }
         Ok(id)
     }
 
-    pub(super) fn terminate_session(&mut self, id: u64, confirmed: bool) -> Result<u64, String> {
-        let key = self
-            .terminals
-            .iter()
-            .find(|(_, s)| s.id == id)
-            .map(|(key, _)| *key)
-            .ok_or("Session is unavailable")?;
-        if !confirmed
-            && matches!(
-                self.terminals.get_mut(&key).unwrap().status()?,
-                Status::Running
-            )
-        {
-            return Err("Explicit confirmation is required to terminate session processes".into());
-        }
-        self.terminals.get_mut(&key).unwrap().close()?;
-        self.terminals.remove(&key);
-        self.codex_activity.remove(&key);
-        self.tab_notifications.remove(&key);
-        self.focused_tabs.remove(&key);
-        self.completed_turns.remove(&key);
-        Ok(key)
+    pub(crate) fn terminate_session(&mut self, id: u64, confirmed: bool) -> Result<u64, String> {
+        self.runtime.close_terminal(id, confirmed)
     }
 
     /// Commit explicit stop intent before any irreversible runtime cleanup.
     /// Definitions stay available for retry if cleanup or final persistence fails.
-    pub(super) fn prepare_terminal_closure(
+    pub(crate) fn prepare_terminal_closure(
         &mut self,
         tabs: &[u64],
         confirmed: bool,
     ) -> Result<(), String> {
         for tab in tabs {
             self.tab_session_mut(*tab)?;
-            if let Some(terminal) = self.terminals.get_mut(tab) {
+            if let Some(terminal) = self.runtime.terminals.get_mut(tab) {
                 if matches!(terminal.status()?, Status::Running) && !confirmed {
                     return Err(
                         "Explicit confirmation is required to terminate session processes".into(),
@@ -231,6 +212,7 @@ impl SessionRegistry {
     #[cfg(test)]
     pub fn close_terminal_session(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
         let tab = self
+            .runtime
             .terminals
             .iter()
             .find(|(_, terminal)| terminal.id == id)
@@ -243,13 +225,14 @@ impl SessionRegistry {
 
     pub fn status(&mut self, id: u64) -> Result<Status, String> {
         let (tab_id, session) = self
+            .runtime
             .terminals
             .iter_mut()
             .find(|(_, s)| s.id == id)
             .ok_or("Session is unavailable")?;
         let tab_id = *tab_id;
         let status = session.status()?;
-        if self.cleanup_reservations.contains_key(&tab_id) || self.shutdown_reservation.is_some() {
+        if self.runtime.tab_reserved(tab_id) || self.runtime.shutdown_reserved() {
             return Ok(status);
         }
         if matches!(status, Status::Exited { .. }) {
@@ -268,11 +251,13 @@ impl SessionRegistry {
         }
         if matches!(status, Status::Exited { .. })
             && self
+                .runtime
                 .codex_activity
                 .get(&tab_id)
                 .is_some_and(|s| *s != crate::codex::Activity::Stopped)
         {
-            self.codex_activity
+            self.runtime
+                .codex_activity
                 .insert(tab_id, crate::codex::Activity::Stopped);
         }
         Ok(status)
@@ -296,15 +281,8 @@ impl SessionRegistry {
                 continue;
             }
             let different = tab.resume_on_start != flag.resume_on_start;
-            let saved = self.last_saved.as_ref().and_then(|metadata| {
-                metadata
-                    .snapshot
-                    .sessions
-                    .iter()
-                    .flat_map(|session| &session.tabs)
-                    .find(|tab| tab.id == flag.tab_id)
-            });
-            if different || saved.is_some_and(|tab| tab.resume_on_start != flag.resume_on_start) {
+            let saved = self.persistence.saved_restart_flag(flag.tab_id);
+            if different || saved.is_some_and(|saved| saved != flag.resume_on_start) {
                 changed.push(flag);
             }
         }
@@ -314,7 +292,7 @@ impl SessionRegistry {
     pub(super) fn preflight_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
         self.ensure_not_shutting_down()?;
         if !confirmed {
-            for session in self.terminals.values_mut() {
+            for session in self.runtime.terminals.values_mut() {
                 if matches!(session.status()?, Status::Running) {
                     return Err(
                         "Explicit confirmation is required to terminate session processes".into(),
@@ -325,11 +303,12 @@ impl SessionRegistry {
         Ok(())
     }
 
-    pub(super) fn prepare_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+    pub(crate) fn prepare_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
         self.preflight_shutdown(confirmed)?;
         // Persist the last running set before killing processes for app exit.
         // Explicit Stop and tab close clear the flag through their own paths.
         let mut flags: Vec<_> = self
+            .workspace
             .sessions
             .iter()
             .flat_map(|session| session.tabs.iter())
@@ -339,9 +318,10 @@ impl SessionRegistry {
                 resume_on_start: tab.resume_on_start,
             })
             .collect();
-        for (tab_id, terminal) in &mut self.terminals {
+        for (tab_id, terminal) in &mut self.runtime.terminals {
             let status = terminal.status()?;
             let tab = self
+                .workspace
                 .sessions
                 .iter()
                 .flat_map(|session| &session.tabs)
@@ -363,22 +343,7 @@ impl SessionRegistry {
         self.finish_shutdown(confirmed)
     }
 
-    pub(super) fn finish_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
-        let plugin_tabs: Vec<_> = self
-            .plugin_jobs
-            .keys()
-            .copied()
-            .chain(self.http_jobs.keys().map(|(tab, _)| *tab))
-            .collect();
-        self.cancel_plugin_jobs(&plugin_tabs)?;
-        self.interactions.disconnect();
-        self.file_watches.clear();
-        self.sdk_attachments.clear();
-        let ids: Vec<_> = self.terminals.values().map(|s| s.id).collect();
-        for id in ids {
-            self.terminate_session(id, confirmed)?;
-        }
-        self.shutdown_complete = true;
-        Ok(())
+    pub(crate) fn finish_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
+        self.runtime.finish_shutdown(confirmed)
     }
 }

@@ -143,7 +143,13 @@ fn validate(value: &Value, schema: &Value) -> Result<(), String> {
 }
 fn authorize(registry: &SessionRegistry, caller: Option<(u64, &str)>) -> Result<(), String> {
     if let Some((id, attachment)) = caller {
-        if registry.sdk_attachments.get(&id).map(String::as_str) != Some(attachment) {
+        if registry
+            .runtime
+            .sdk_attachments
+            .get(&id)
+            .map(String::as_str)
+            != Some(attachment)
+        {
             return Err("Caller attachment unavailable".into());
         }
         let tab = registry.open_plugin_tab(id)?;
@@ -187,7 +193,7 @@ pub fn execute(
         let identity = json!({"id":id,"sessionId":session.id,"kind":tab.kind,"name":tab.name});
         let manifest = crate::plugins::manifest(&tab.kind).unwrap_or(Value::Null);
         let descriptor = &manifest["interactions"];
-        let provider = registry.interactions.providers.get(&id);
+        let provider = registry.runtime.interactions.providers.get(&id);
         let can_wake = tab.is_open
             && tab.kind == "terminal"
             && tab.config["loadOnDemand"] == true
@@ -223,7 +229,7 @@ pub fn execute(
             {
                 return Err("Interaction handler unavailable".into());
             }
-            if registry.sdk_attachments.get(&id) != Some(&provider.0) {
+            if registry.runtime.sdk_attachments.get(&id) != Some(&provider.0) {
                 return Err("Target attachment unavailable".into());
             }
             provider.0.clone()
@@ -232,7 +238,7 @@ pub fn execute(
         } else {
             return Err("Interaction provider unavailable".into());
         };
-        let (request_id, receiver) = registry.interactions.reserve(
+        let (request_id, receiver) = registry.runtime.interactions.reserve(
             id,
             attachment.clone(),
             caller.map(|c| c.0),
@@ -241,6 +247,7 @@ pub fn execute(
         if attachment.is_empty() {
             let (sender, ready) = mpsc::channel();
             registry
+                .runtime
                 .interactions
                 .pending
                 .get_mut(&request_id)
@@ -268,6 +275,7 @@ pub fn execute(
                 shared
                     .lock()
                     .map_err(|e| e.to_string())?
+                    .runtime
                     .interactions
                     .pending
                     .remove(&request_id);
@@ -280,13 +288,18 @@ pub fn execute(
             authorize(&registry, caller)?;
             registry.open_plugin_tab(id)?;
             let provider = registry
+                .runtime
                 .interactions
                 .providers
                 .get(&id)
                 .ok_or("Interaction provider unavailable")?;
             if provider.0 != attachment
-                || registry.sdk_attachments.get(&id) != Some(&attachment)
-                || !registry.interactions.pending.contains_key(&request_id)
+                || registry.runtime.sdk_attachments.get(&id) != Some(&attachment)
+                || !registry
+                    .runtime
+                    .interactions
+                    .pending
+                    .contains_key(&request_id)
             {
                 return Err("Target attachment unavailable".into());
             }
@@ -304,6 +317,7 @@ pub fn execute(
             shared
                 .lock()
                 .map_err(|e| e.to_string())?
+                .runtime
                 .interactions
                 .pending
                 .remove(&request_id);
@@ -326,6 +340,7 @@ pub fn execute(
     shared
         .lock()
         .map_err(|e| e.to_string())?
+        .runtime
         .interactions
         .pending
         .remove(&request_id);
@@ -350,6 +365,7 @@ pub fn sdk_tab_wake_pending(state: State<'_, AppRegistry>, id: u64) -> Result<bo
     let registry = state.0.lock().map_err(|e| SdkError::from(e.to_string()))?;
     registry.open_plugin_tab(id).map_err(SdkError::from)?;
     Ok(registry
+        .runtime
         .interactions
         .pending
         .values()
@@ -390,7 +406,7 @@ pub fn sdk_interaction_register(
     actions: Vec<String>,
 ) -> Result<(), SdkError> {
     let mut registry = state.0.lock().map_err(|e| SdkError::from(e.to_string()))?;
-    if registry.sdk_attachments.get(&id) != Some(&attachment) {
+    if registry.runtime.sdk_attachments.get(&id) != Some(&attachment) {
         return Err(SdkError::from("Attachment unavailable".to_string()));
     }
     let tab = registry.open_plugin_tab(id).map_err(SdkError::from)?;
@@ -411,12 +427,13 @@ pub fn sdk_interaction_register(
         ));
     }
     if enabled {
-        registry.interactions.begin_attach(id);
+        registry.runtime.interactions.begin_attach(id);
         registry
+            .runtime
             .interactions
             .register(id, attachment, has_state, actions);
     } else {
-        registry.interactions.detach(id);
+        registry.runtime.interactions.detach(id);
     }
     Ok(())
 }
@@ -430,10 +447,11 @@ pub fn sdk_interaction_reply(
     error: Option<String>,
 ) -> Result<(), SdkError> {
     let mut registry = state.0.lock().map_err(|e| SdkError::from(e.to_string()))?;
-    if registry.sdk_attachments.get(&id) != Some(&attachment) {
+    if registry.runtime.sdk_attachments.get(&id) != Some(&attachment) {
         return Err(SdkError::from("Attachment unavailable".to_string()));
     }
     registry
+        .runtime
         .interactions
         .reply(id, &attachment, request_id, result, error)
         .map_err(SdkError::from)

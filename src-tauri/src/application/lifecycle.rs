@@ -1,22 +1,19 @@
 //! Two-phase job cancellation. Never wait while holding the workspace mutex.
-use super::{SessionRegistry, Snapshot};
+use crate::session::{SessionRegistry, Snapshot};
 use std::{
-    sync::{atomic::Ordering, Arc, Mutex},
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 type Shared = Arc<Mutex<SessionRegistry>>;
 
 #[cfg(test)]
-#[path = "cleanup_tests.rs"]
+#[path = "lifecycle_tests.rs"]
 mod tests;
 
 struct Reservation {
     shared: Shared,
-    identity: Arc<()>,
-    tabs: Vec<u64>,
-    sessions: Vec<u64>,
-    jobs: Vec<Arc<crate::plugins::Job>>,
+    lease: crate::runtime::CleanupLease,
     released: bool,
 }
 impl Drop for Reservation {
@@ -25,19 +22,7 @@ impl Drop for Reservation {
             return;
         }
         if let Ok(mut registry) = self.shared.lock() {
-            registry
-                .cleanup_reservations
-                .retain(|_, owner| !Arc::ptr_eq(owner, &self.identity));
-            registry
-                .session_cleanup_reservations
-                .retain(|_, owner| !Arc::ptr_eq(owner, &self.identity));
-            if registry
-                .shutdown_reservation
-                .as_ref()
-                .is_some_and(|owner| Arc::ptr_eq(owner, &self.identity))
-            {
-                registry.shutdown_reservation = None;
-            }
+            registry.runtime.release_cleanup(&self.lease);
         }
     }
 }
@@ -65,10 +50,7 @@ fn run_with_effects<P, T>(
     let (prepared, mut reservation) = {
         let mut registry = shared.lock().map_err(|e| e.to_string())?;
         registry.ensure_not_shutting_down()?;
-        if shutdown
-            && (!registry.cleanup_reservations.is_empty()
-                || !registry.session_cleanup_reservations.is_empty())
-        {
+        if shutdown && registry.runtime.has_cleanup() {
             return Err(
                 "busy: Tab cleanup is already running; retry shutdown after it finishes".into(),
             );
@@ -88,40 +70,20 @@ fn run_with_effects<P, T>(
         for tab in &tabs {
             registry.ensure_tab_available(*tab)?;
         }
-        let identity = Arc::new(());
-        let jobs = registry.jobs_for_tabs(&tabs);
-        for job in &jobs {
-            job.cancel.store(true, Ordering::Release);
-        }
-        for tab in &tabs {
-            registry.cleanup_reservations.insert(*tab, identity.clone());
-        }
-        for session in sessions {
-            registry
-                .session_cleanup_reservations
-                .insert(*session, identity.clone());
-        }
-        if shutdown {
-            registry.shutdown_reservation = Some(identity.clone());
-        }
+        let lease = registry
+            .runtime
+            .reserve_cleanup(tabs, sessions.to_vec(), shutdown)?;
         (
             prepared,
             Reservation {
                 shared: shared.clone(),
-                identity,
-                tabs,
-                sessions: sessions.to_vec(),
-                jobs,
+                lease,
                 released: false,
             },
         )
     };
     let deadline = Instant::now() + Duration::from_secs(2);
-    while reservation
-        .jobs
-        .iter()
-        .any(|job| !job.finished.load(Ordering::Acquire))
-    {
+    while !reservation.lease.finished() {
         if Instant::now() >= deadline {
             return Err(
                 "Plugin subprocess cleanup timed out; retry after pending work stops".into(),
@@ -132,33 +94,8 @@ fn run_with_effects<P, T>(
     effects(&prepared)?;
     // Declare the guard after the reservation so it drops first on all paths.
     let mut registry = shared.lock().map_err(|e| e.to_string())?;
-    if reservation.sessions.iter().any(|session| {
-        !registry
-            .session_cleanup_reservations
-            .get(session)
-            .is_some_and(|owner| Arc::ptr_eq(owner, &reservation.identity))
-    }) {
-        return Err("unavailable: Session cleanup ownership changed".into());
-    }
-    if reservation.tabs.iter().any(|tab| {
-        !registry
-            .cleanup_reservations
-            .get(tab)
-            .is_some_and(|owner| Arc::ptr_eq(owner, &reservation.identity))
-    }) {
-        return Err("unavailable: Cleanup ownership changed".into());
-    }
-    registry
-        .cleanup_reservations
-        .retain(|_, owner| !Arc::ptr_eq(owner, &reservation.identity));
-    registry
-        .session_cleanup_reservations
-        .retain(|_, owner| !Arc::ptr_eq(owner, &reservation.identity));
-    if shutdown {
-        registry.shutdown_reservation = None;
-    }
+    registry.runtime.finish_cleanup(&reservation.lease)?;
     reservation.released = true;
-    registry.cancel_plugin_jobs(&reservation.tabs)?;
     finish(&mut registry, prepared)
 }
 
@@ -169,6 +106,7 @@ fn terminal_tasks(
     tabs.iter()
         .filter_map(|tab| {
             registry
+                .runtime
                 .terminals
                 .get(tab)
                 .map(|terminal| terminal.close_task())
@@ -208,7 +146,7 @@ pub fn close_session(shared: &Shared, id: u64, confirmed: bool) -> Result<Snapsh
         &[id],
         |registry| {
             let (item, tabs) = registry.prepare_session_closure(id, confirmed)?;
-            let super::archives::ArchivedItem::Session { session, project } = &item else {
+            let crate::session::archives::ArchivedItem::Session { session, project } = &item else {
                 unreachable!()
             };
             let hook = registry.prepare_session_hook(session, project, false)?;
@@ -233,6 +171,7 @@ pub fn shutdown(shared: &Shared, confirmed: bool) -> Result<(), String> {
         |registry| {
             registry.prepare_shutdown(confirmed)?;
             let tabs: Vec<_> = registry
+                .workspace
                 .sessions
                 .iter()
                 .flat_map(|session| session.tabs.iter().map(|tab| tab.id))
@@ -257,10 +196,16 @@ pub fn stop_terminal(
         |registry| {
             registry.runtime_tab(tab)?;
             if registry
+                .runtime
                 .sdk_attachments
                 .get(&tab)
                 .is_none_or(|value| value != attachment)
-                || registry.terminals.get(&tab).map(|terminal| terminal.id) != Some(runtime)
+                || registry
+                    .runtime
+                    .terminals
+                    .get(&tab)
+                    .map(|terminal| terminal.id)
+                    != Some(runtime)
             {
                 return Err("PTY belongs to an unavailable tab/runtime".into());
             }
@@ -283,7 +228,7 @@ pub fn attach(shared: &Shared, id: u64, attachment: String) -> Result<(), String
         |registry, ()| {
             registry.open_plugin_tab(id)?;
             registry.prepare_plugin_attachment(id)?;
-            registry.sdk_attachments.insert(id, attachment);
+            registry.runtime.sdk_attachments.insert(id, attachment);
             Ok(())
         },
     )
@@ -295,6 +240,7 @@ pub fn detach(shared: &Shared, id: u64, attachment: &str) -> Result<(), String> 
         false,
         |registry| {
             let current = registry
+                .runtime
                 .sdk_attachments
                 .get(&id)
                 .is_some_and(|value| value == attachment);
@@ -303,12 +249,13 @@ pub fn detach(shared: &Shared, id: u64, attachment: &str) -> Result<(), String> 
         |registry, current| {
             if current
                 && registry
+                    .runtime
                     .sdk_attachments
                     .get(&id)
                     .is_some_and(|value| value == attachment)
             {
                 registry.cancel_plugin_work(id)?;
-                registry.sdk_attachments.remove(&id);
+                registry.runtime.sdk_attachments.remove(&id);
                 registry.set_tab_notification_focus(id, false)?;
             }
             Ok(())
@@ -318,16 +265,13 @@ pub fn detach(shared: &Shared, id: u64, attachment: &str) -> Result<(), String> 
 
 impl SessionRegistry {
     pub(crate) fn ensure_not_shutting_down(&self) -> Result<(), String> {
-        if self.shutdown_reservation.is_some() || self.shutdown_complete {
-            return Err("busy: Application shutdown is in progress".into());
-        }
-        Ok(())
+        self.runtime.ensure_available()
     }
     pub(crate) fn ensure_tab_available(&self, tab: u64) -> Result<(), String> {
         self.ensure_not_shutting_down()?;
-        if self.cleanup_reservations.contains_key(&tab)
-            || self.sessions.iter().any(|session| {
-                self.session_cleanup_reservations.contains_key(&session.id)
+        if self.runtime.tab_reserved(tab)
+            || self.workspace.sessions.iter().any(|session| {
+                self.runtime.session_reserved(session.id)
                     && session.tabs.iter().any(|item| item.id == tab)
             })
         {
@@ -337,10 +281,11 @@ impl SessionRegistry {
     }
     pub(crate) fn ensure_session_available(&self, id: u64) -> Result<(), String> {
         self.ensure_not_shutting_down()?;
-        if self.session_cleanup_reservations.contains_key(&id) {
+        if self.runtime.session_reserved(id) {
             return Err("busy: Session cleanup is in progress".into());
         }
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|session| session.id == id)
@@ -349,16 +294,5 @@ impl SessionRegistry {
             self.ensure_tab_available(tab.id)?;
         }
         Ok(())
-    }
-    pub(super) fn jobs_for_tabs(&self, tabs: &[u64]) -> Vec<Arc<crate::plugins::Job>> {
-        tabs.iter()
-            .filter_map(|tab| self.plugin_jobs.get(tab).cloned())
-            .chain(
-                self.http_jobs
-                    .iter()
-                    .filter(|((tab, _), _)| tabs.contains(tab))
-                    .map(|(_, job)| job.clone()),
-            )
-            .collect()
     }
 }

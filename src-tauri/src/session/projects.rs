@@ -13,14 +13,16 @@ pub struct Project {
 
 impl SessionRegistry {
     pub fn project(&self, id: u64) -> Result<&Project, String> {
-        self.projects
+        self.workspace
+            .projects
             .iter()
             .find(|g| g.id == id)
             .ok_or("Project is unavailable".into())
     }
 
     pub fn session_project(&self, id: u64) -> Result<u64, String> {
-        self.sessions
+        self.workspace
+            .sessions
             .iter()
             .find(|w| w.id == id)
             .map(|w| w.project_id)
@@ -30,12 +32,12 @@ impl SessionRegistry {
     pub fn create_project(&mut self, name: String, root: String) -> Result<Snapshot, String> {
         let name = valid_name(name)?;
         validate_directory(&root)?;
-        self.next_project_id += 1;
-        self.projects.push(Project {
-            id: self.next_project_id,
+        self.workspace.next_project_id += 1;
+        self.workspace.projects.push(Project {
+            id: self.workspace.next_project_id,
             name,
             root_directory: root,
-            display_order: self.projects.len(),
+            display_order: self.workspace.projects.len(),
             collapsed: false,
         });
         self.persist()
@@ -60,7 +62,8 @@ impl SessionRegistry {
 
     pub fn fold_project(&mut self, id: u64, collapsed: bool) -> Result<Snapshot, String> {
         self.project(id)?;
-        self.projects
+        self.workspace
+            .projects
             .iter_mut()
             .find(|g| g.id == id)
             .unwrap()
@@ -69,17 +72,18 @@ impl SessionRegistry {
     }
 
     pub fn reorder_project(&mut self, id: u64, position: usize) -> Result<Snapshot, String> {
-        if position >= self.projects.len() {
+        if position >= self.workspace.projects.len() {
             return Err("Invalid project position".into());
         }
         let index = self
+            .workspace
             .projects
             .iter()
             .position(|project| project.id == id)
             .ok_or("Project is unavailable")?;
-        let project = self.projects.remove(index);
-        self.projects.insert(position, project);
-        for (order, project) in self.projects.iter_mut().enumerate() {
+        let project = self.workspace.projects.remove(index);
+        self.workspace.projects.insert(position, project);
+        for (order, project) in self.workspace.projects.iter_mut().enumerate() {
             project.display_order = order;
         }
         self.persist()
@@ -87,11 +91,11 @@ impl SessionRegistry {
 
     pub fn close_project(&mut self, id: u64) -> Result<Snapshot, String> {
         self.project(id)?;
-        if self.sessions.iter().any(|w| w.project_id == id) {
+        if self.workspace.sessions.iter().any(|w| w.project_id == id) {
             return Err("Move or close this project's sessions before deleting it".into());
         }
-        self.projects.retain(|g| g.id != id);
-        for (order, group) in self.projects.iter_mut().enumerate() {
+        self.workspace.projects.retain(|g| g.id != id);
+        for (order, group) in self.workspace.projects.iter_mut().enumerate() {
             group.display_order = order;
         }
         self.persist()

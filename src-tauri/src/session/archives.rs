@@ -74,13 +74,17 @@ impl Archive {
 
 impl SessionRegistry {
     pub fn archive_exists(&self, id: u64) -> bool {
-        self.archives.iter().any(|archive| archive.id == id)
+        self.workspace
+            .archives
+            .iter()
+            .any(|archive| archive.id == id)
     }
 
     pub fn archives(&self) -> ArchiveList {
         ArchiveList {
-            cleanup_error: self.archive_cleanup_error.clone(),
+            cleanup_error: self.runtime.archive_cleanup_error.clone(),
             entries: self
+                .workspace
                 .archives
                 .iter()
                 .rev()
@@ -118,7 +122,7 @@ impl SessionRegistry {
         for tab in tabs {
             if crate::plugins::has_runtime(&tab.kind) {
                 tab.resume_on_start = tab.is_open
-                    && match self.terminals.get_mut(&tab.id) {
+                    && match self.runtime.terminals.get_mut(&tab.id) {
                         Some(terminal) => terminal.status().is_ok_and(|status| {
                             matches!(status, Status::Running)
                                 || super::terminals::retry_codex_on_start(tab, &status)
@@ -132,6 +136,7 @@ impl SessionRegistry {
         Ok(Archive {
             version: 2,
             id: self
+                .workspace
                 .next_archive_id
                 .checked_add(1)
                 .ok_or("Archive ID limit reached")?,
@@ -141,13 +146,14 @@ impl SessionRegistry {
         })
     }
     pub(super) fn record_archive(&mut self, archive: Archive) {
-        self.next_archive_id = archive.id;
-        self.archives.push(archive);
+        self.workspace.next_archive_id = archive.id;
+        self.workspace.archives.push(archive);
     }
 
     pub fn restore_archive(&mut self, id: u64) -> Result<Snapshot, String> {
         self.ensure_not_shutting_down()?;
         let archive = self
+            .workspace
             .archives
             .iter()
             .find(|archive| archive.id == id)
@@ -161,19 +167,25 @@ impl SessionRegistry {
         }
         let (parent, project) = archive.context();
         let parent_id = parent.id;
-        if self.sessions.iter().any(|session| session.id == parent_id) {
+        if self
+            .workspace
+            .sessions
+            .iter()
+            .any(|session| session.id == parent_id)
+        {
             self.ensure_session_available(parent_id)?;
         }
         if let ArchivedItem::Session { session, .. } = &archive.item {
-            if self.sessions.iter().any(|existing| existing.id == session.id) {
+            if self.workspace.sessions.iter().any(|existing| existing.id == session.id) {
                 return Err("A session with this ID already exists".into());
             }
-        } else if !self.sessions.iter().any(|session| session.id == parent_id)
-            && self.archives.iter().any(|entry| matches!(&entry.item, ArchivedItem::Session { session, .. } if session.id == parent_id)) {
+        } else if !self.workspace.sessions.iter().any(|session| session.id == parent_id)
+            && self.workspace.archives.iter().any(|entry| matches!(&entry.item, ArchivedItem::Session { session, .. } if session.id == parent_id)) {
             return Err("Restore the archived parent session before restoring its tab".into());
         }
         if archive.tabs().iter().any(|tab| {
-            self.sessions
+            self.workspace
+                .sessions
                 .iter()
                 .flat_map(|session| &session.tabs)
                 .any(|existing| existing.id == tab.id)
@@ -181,19 +193,20 @@ impl SessionRegistry {
             return Err("An archived tab ID is already active".into());
         }
         if !self
+            .workspace
             .projects
             .iter()
             .any(|existing| existing.id == project.id)
         {
             let mut project = project.clone();
-            project.display_order = self.projects.len();
+            project.display_order = self.workspace.projects.len();
             project.collapsed = false;
-            self.projects.push(project);
+            self.workspace.projects.push(project);
         }
         match archive.item {
             ArchivedItem::Session { mut session, .. } => {
-                session.display_order = self.sessions.len();
-                self.sessions.push(session);
+                session.display_order = self.workspace.sessions.len();
+                self.workspace.sessions.push(session);
             }
             ArchivedItem::Tab {
                 mut session,
@@ -201,14 +214,16 @@ impl SessionRegistry {
                 ..
             } => {
                 if !self
+                    .workspace
                     .sessions
                     .iter()
                     .any(|existing| existing.id == parent_id)
                 {
-                    session.display_order = self.sessions.len();
-                    self.sessions.push(session);
+                    session.display_order = self.workspace.sessions.len();
+                    self.workspace.sessions.push(session);
                 }
                 let parent = self
+                    .workspace
                     .sessions
                     .iter_mut()
                     .find(|session| session.id == parent_id)
@@ -221,14 +236,16 @@ impl SessionRegistry {
                 parent.tabs.push(tab);
             }
         }
-        self.selected_id = Some(parent_id);
+        self.workspace.selected_id = Some(parent_id);
         if let Some(project_id) = self
+            .workspace
             .sessions
             .iter()
             .find(|session| session.id == parent_id)
             .map(|session| session.project_id)
         {
             if let Some(project) = self
+                .workspace
                 .projects
                 .iter_mut()
                 .find(|project| project.id == project_id)
@@ -236,7 +253,7 @@ impl SessionRegistry {
                 project.collapsed = false;
             }
         }
-        self.archives.retain(|archive| archive.id != id);
+        self.workspace.archives.retain(|archive| archive.id != id);
         self.normalize_order();
         self.persist()
     }
@@ -248,26 +265,33 @@ impl SessionRegistry {
             );
         }
         let index = self
+            .workspace
             .archives
             .iter()
             .position(|archive| archive.id == id)
             .ok_or("Archive is unavailable")?;
-        if !self.archives[index].purging {
-            if let ArchivedItem::Session { session, project } = &self.archives[index].item {
+        if !self.workspace.archives[index].purging {
+            if let ArchivedItem::Session { session, project } = &self.workspace.archives[index].item
+            {
                 self.run_session_hook(session, project, true)?;
             }
         }
         // Commit a non-restorable tombstone before removing artifacts. Failures
         // remain retryable across restarts, without resurrecting a partial archive.
-        if !self.archives[index].purging {
-            self.archives[index].purging = true;
+        if !self.workspace.archives[index].purging {
+            self.workspace.archives[index].purging = true;
             self.persist()?;
         }
-        self.remove_archive_artifacts(&self.archives[index])?;
-        self.archives.retain(|archive| archive.id != id);
+        self.remove_archive_artifacts(&self.workspace.archives[index])?;
+        self.workspace.archives.retain(|archive| archive.id != id);
         let snapshot = self.persist()?;
-        if !self.archives.iter().any(|archive| archive.purging) {
-            self.archive_cleanup_error = None;
+        if !self
+            .workspace
+            .archives
+            .iter()
+            .any(|archive| archive.purging)
+        {
+            self.runtime.archive_cleanup_error = None;
         }
         Ok(snapshot)
     }
@@ -329,6 +353,7 @@ impl SessionRegistry {
 
     pub fn purge_expired_archives(&mut self, timestamp: u64) -> Result<usize, String> {
         let ids: Vec<_> = self
+            .workspace
             .archives
             .iter()
             .filter(|archive| {
@@ -346,17 +371,17 @@ impl SessionRegistry {
             }
         }
         if failures.is_empty() {
-            self.archive_cleanup_error = None;
+            self.runtime.archive_cleanup_error = None;
             Ok(count)
         } else {
             let error = failures.join("; ");
-            self.archive_cleanup_error = Some(error.clone());
+            self.runtime.archive_cleanup_error = Some(error.clone());
             Err(error)
         }
     }
     pub(super) fn run_archive_maintenance(&mut self) {
         if let Err(error) = now().and_then(|timestamp| self.purge_expired_archives(timestamp)) {
-            self.archive_cleanup_error = Some(error);
+            self.runtime.archive_cleanup_error = Some(error);
         }
     }
 }

@@ -6,6 +6,7 @@ const LIMIT: usize = 256 * 1024;
 impl SessionRegistry {
     fn history_path(&self, tab_id: u64) -> Result<PathBuf, String> {
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.tabs.iter().any(|t| t.id == tab_id))
@@ -22,7 +23,7 @@ impl SessionRegistry {
     pub fn terminal_history(&self, tab_id: u64) -> Result<String, String> {
         // Reattachment needs the original prefix, not a snapshot of this same
         // process: its current screen is reconstructed by raw replay afterward.
-        if let Some(terminal) = self.terminals.get(&tab_id) {
+        if let Some(terminal) = self.runtime.terminals.get(&tab_id) {
             return Ok(terminal.previous_history.clone());
         }
         let path = self.history_path(tab_id)?;
@@ -42,7 +43,7 @@ impl SessionRegistry {
     }
 
     pub fn save_terminal_history(&self, tab_id: u64, id: u64, text: String) -> Result<(), String> {
-        if self.terminals.get(&tab_id).map(|s| s.id) != Some(id) {
+        if self.runtime.terminals.get(&tab_id).map(|s| s.id) != Some(id) {
             return Err("Terminal history belongs to an unavailable process".into());
         }
         let path = self.history_path(tab_id)?;
@@ -98,8 +99,8 @@ mod tests {
         registry
             .create("Second".into(), directory.0.to_string_lossy().into_owned())
             .unwrap();
-        let first = registry.sessions[0].tabs[0].id;
-        let second = registry.sessions[1].tabs[0].id;
+        let first = registry.workspace.sessions[0].tabs[0].id;
+        let second = registry.workspace.sessions[1].tabs[0].id;
         let path = registry.history_path(first).unwrap();
         assert_eq!(registry.terminal_history(first).unwrap(), "");
         write_history(&path, "old command\ncafé 日本語 🙂").unwrap();

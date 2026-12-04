@@ -51,7 +51,7 @@ Choose the smallest representation that preserves these guarantees.
 ## 2. Move blocking work outside the registry lock — high priority
 
 **Cleanup paths implemented on 2026-12-04:** the shared service in
-[`session/cleanup.rs`](../src-tauri/src/session/cleanup.rs) reserves affected
+[`application/lifecycle.rs`](../src-tauri/src/application/lifecycle.rs) reserves affected
 tabs/sessions, releases the registry mutex while waiting for plugin jobs, PTY
 workers and the session archive hook, then revalidates ownership and finalizes
 under the mutex. GUI and CLI closure/shutdown, SDK attach/detach, explicit Cancel,
@@ -212,6 +212,36 @@ writer exclusion, and database compatibility.
 - Preserve durability requirements; avoid weakening SQLite settings as a shortcut.
 
 ## 4. Separate durable state from runtime ownership — medium priority
+
+**Implemented on 2026-12-04:** [`workspace.rs`](../src-tauri/src/workspace.rs)
+separates durable workspace data and its SQLite commit/rollback owner from
+[`runtime.rs`](../src-tauri/src/runtime.rs), which owns native resources and
+runtime bookkeeping. Persistence receives only the durable state; runtime
+presentation is added when constructing replies, never saved as live ownership.
+Targeted commits still patch the durable rollback baseline after commit.
+
+The runtime owner implements job quotas, identity-checked completion,
+cancellation, attachment cleanup, notification projection, terminal removal,
+shutdown and identity-bound cleanup claims. The shared
+[`application/lifecycle.rs`](../src-tauri/src/application/lifecycle.rs) service
+coordinates stop intent, reservations, off-lock effects and finalization for GUI,
+CLI and SDK operations. Failed persistence restores only metadata; failed cleanup
+releases its claim and retains the previously committed stop intent for retry.
+
+Tests exercise durable commit/rollback without a runtime owner, real live-PTY
+ownership across a rejected structural write, job limits, stale completions,
+claim replacement and cancellation on owner destruction. The facade and wire
+models remain shared; this does not introduce independent locks, remove the
+remaining lock-held work listed in item 2, or redesign the storage schema.
+
+**Validation:** 243 Rust tests passed sequentially (three ignored and the known
+legacy archive fixture failure excluded); five new tests cover the boundaries
+above. Native WebKitGTK passed 15 GUI/CLI lifecycle scenarios and four private
+Wayland settings/PR/restart scenarios, with no surviving test processes. SDK,
+terminal history/reuse checks and the frontend build passed. Parallel Rust runs
+exposed an intermittent existing filesystem-watch test; its isolated retry and
+the complete sequential suite passed. These checks do not certify every desktop
+platform or the full terminal-stack validation gate.
 
 **Finding:** [`SessionRegistry`](../src-tauri/src/session.rs) owns metadata,
 storage, terminals, Codex activity, notifications, SDK attachments, file watches,

@@ -7,12 +7,12 @@ fn fixture() -> (Directory, SessionRegistry, u64, u64, u64, u64) {
     let data = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("First".into(), data.path()).unwrap();
-    let session = registry.sessions[0].id;
-    let first = registry.sessions[0].tabs[0].id;
+    let session = registry.workspace.sessions[0].id;
+    let first = registry.workspace.sessions[0].tabs[0].id;
     registry.create_tab(session).unwrap();
-    let second = registry.sessions[0].tabs[1].id;
+    let second = registry.workspace.sessions[0].tabs[1].id;
     registry.create_tab(session).unwrap();
-    let third = registry.sessions[0].tabs[2].id;
+    let third = registry.workspace.sessions[0].tabs[2].id;
     registry.select_tab(first).unwrap();
     registry
         .set_tab_layout(
@@ -79,24 +79,27 @@ fn writes(db: &Connection) -> Vec<(String, String, i64)> {
 #[test]
 fn opening_and_closing_update_only_the_opening_owner_and_preserve_both_panes() {
     let (data, mut registry, session, first, second, third) = fixture();
-    let other = serde_json::to_value(&registry.sessions[1]).unwrap();
+    let other = serde_json::to_value(&registry.workspace.sessions[1]).unwrap();
     let db = Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
     audit(&db);
     registry.close_tab(third, false).unwrap();
-    assert!(!registry.sessions[0].tabs[2].is_open);
-    assert!(!registry.sessions[0].tabs[2]
+    assert!(!registry.workspace.sessions[0].tabs[2].is_open);
+    assert!(!registry.workspace.sessions[0].tabs[2]
         .plugin_data
         .contains_key(TAB_TAG_NAMESPACE));
     assert_eq!(
-        registry.sessions[0].tabs[2].plugin_data["draft"].value,
+        registry.workspace.sessions[0].tabs[2].plugin_data["draft"].value,
         serde_json::json!({"preserve":true})
     );
     registry.open_tab(third).unwrap();
     registry.open_tab(third).unwrap(); // Existing openings keep their selections and restart flags.
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(first));
-    assert_eq!(registry.sessions[0].layout().selected, Some(second));
-    assert_eq!(registry.sessions[0].layout().secondary, [second]);
-    assert!(registry.sessions[0].tabs[2].resume_on_start);
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(first));
+    assert_eq!(
+        registry.workspace.sessions[0].layout().selected,
+        Some(second)
+    );
+    assert_eq!(registry.workspace.sessions[0].layout().secondary, [second]);
+    assert!(registry.workspace.sessions[0].tabs[2].resume_on_start);
     registry.prepare_terminal_closure(&[third], true).unwrap();
     registry.prepare_shutdown(true).unwrap(); // No changed flags: a write barrier, not a full save.
     assert_eq!(
@@ -112,14 +115,26 @@ fn opening_and_closing_update_only_the_opening_owner_and_preserve_both_panes() {
             ("UPDATE".into(), "app_state".into(), 1),
         ]
     );
-    assert_eq!(serde_json::to_value(&registry.sessions[1]).unwrap(), other);
+    assert_eq!(
+        serde_json::to_value(&registry.workspace.sessions[1]).unwrap(),
+        other
+    );
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         expected
     );
     assert!(registry
-        .fold_project(registry.sessions[0].project_id, true)
+        .fold_project(registry.workspace.sessions[0].project_id, true)
         .is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
     drop(registry);
@@ -143,7 +158,16 @@ fn failed_open_commit_rolls_back_insert_and_split_then_close_failure_retains_sto
     assert!(registry.open_tab(third).is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         expected
     );
     db.execute_batch("DROP TRIGGER fail_open;").unwrap();
@@ -155,7 +179,7 @@ fn failed_open_commit_rolls_back_insert_and_split_then_close_failure_retains_sto
     )
     .unwrap();
     assert!(registry.close_tab(third, false).is_err());
-    let current = &registry.sessions[0];
+    let current = &registry.workspace.sessions[0];
     assert_eq!(current.id, session);
     assert_eq!(current.selected_tab_id, Some(third));
     assert!(current.tabs[2].is_open);
@@ -163,7 +187,16 @@ fn failed_open_commit_rolls_back_insert_and_split_then_close_failure_retains_sto
     assert!(current.tabs[2].plugin_data.contains_key("draft"));
     let stopped = serde_json::to_value(registry.snapshot()).unwrap();
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         stopped
     );
     drop(registry);
@@ -171,9 +204,12 @@ fn failed_open_commit_rolls_back_insert_and_split_then_close_failure_retains_sto
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), stopped);
     db.execute_batch("DROP TRIGGER fail_close;").unwrap();
     registry.close_tab(third, false).unwrap();
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(second));
-    assert_eq!(registry.sessions[0].layout().selected, Some(first));
-    assert!(!registry.sessions[0].tabs[2].is_open);
+    assert_eq!(registry.workspace.sessions[0].selected_tab_id, Some(second));
+    assert_eq!(
+        registry.workspace.sessions[0].layout().selected,
+        Some(first)
+    );
+    assert!(!registry.workspace.sessions[0].tabs[2].is_open);
 }
 
 #[test]
@@ -206,12 +242,12 @@ fn restart_batch_failure_rolls_back_every_flag_before_cleanup() {
         .contains("second flag failed"));
     assert!(writes(&db).is_empty());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
-    let stored = registry.store.as_ref().unwrap().load().unwrap();
+    let stored = registry.persistence.store().unwrap().load().unwrap();
     assert!(stored.snapshot.sessions[0].tabs[0].resume_on_start);
     assert!(stored.snapshot.sessions[0].tabs[1].resume_on_start);
     assert_eq!(
         stored.snapshot.sessions[0].plugin_data,
-        registry.sessions[0].plugin_data
+        registry.workspace.sessions[0].plugin_data
     );
     db.execute_batch("DROP TRIGGER fail_second;").unwrap();
     registry
@@ -232,15 +268,15 @@ fn unchanged_and_empty_restart_sets_still_require_a_writable_database() {
     registry.close_tab(first, false).unwrap();
     registry.close_tab(second, false).unwrap();
     registry.close_tab(third, false).unwrap();
-    let other = registry.sessions[1].tabs[0].id;
+    let other = registry.workspace.sessions[1].tabs[0].id;
     registry.close_tab(other, false).unwrap();
-    registry.store.as_ref().unwrap().reject_writes();
+    registry.persistence.store().unwrap().reject_writes();
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
     assert!(registry.prepare_shutdown(false).is_err());
     assert!(registry.prepare_terminal_closure(&[], false).is_err());
     assert!(registry.open_tab(first).is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
-    assert!(!registry.shutdown_complete);
+    assert!(!registry.runtime.shutdown_complete);
     drop(registry);
     assert_eq!(
         serde_json::to_value(SessionRegistry::open(&data.0).unwrap().snapshot()).unwrap(),
@@ -254,13 +290,13 @@ fn real_terminal_start_stop_exit_and_quit_touch_only_restart_flags() {
     let data = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("Lifecycle".into(), data.path()).unwrap();
-    let session = registry.sessions[0].id;
-    let first = registry.sessions[0].tabs[0].id;
+    let session = registry.workspace.sessions[0].id;
+    let first = registry.workspace.sessions[0].tabs[0].id;
     let (channel, receive) = output();
     let terminal = start_test(&mut registry, first, data.path(), channel);
     assert_eq!(read_cwd(&registry, first, &receive), data.path());
     registry.create_tab(session).unwrap();
-    let second = registry.sessions[0].tabs[1].id;
+    let second = registry.workspace.sessions[0].tabs[1].id;
     registry
         .configure_tab(
             second,
@@ -288,7 +324,7 @@ fn real_terminal_start_stop_exit_and_quit_touch_only_restart_flags() {
     registry.start(first, 80, 24, channel).unwrap();
     assert_eq!(read_cwd(&registry, first, &receive), data.path());
     registry.shutdown(true).unwrap();
-    assert!(registry.terminals.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
     assert_eq!(
         writes(&db),
         vec![
@@ -301,9 +337,9 @@ fn real_terminal_start_stop_exit_and_quit_touch_only_restart_flags() {
     );
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    assert!(restored.sessions[0].tabs[0].resume_on_start);
-    assert!(!restored.sessions[0].tabs[1].resume_on_start);
-    assert!(restored.terminals.is_empty());
+    assert!(restored.workspace.sessions[0].tabs[0].resume_on_start);
+    assert!(!restored.workspace.sessions[0].tabs[1].resume_on_start);
+    assert!(restored.runtime.terminals.is_empty());
 }
 
 #[cfg(unix)]
@@ -334,7 +370,7 @@ fn failed_start_persistence_releases_the_new_pty_even_when_restart_was_already_e
         registry
             .create("Failed startup commit".into(), data.path())
             .unwrap();
-        let tab = registry.sessions[0].tabs[0].id;
+        let tab = registry.workspace.sessions[0].tabs[0].id;
         registry
             .configure_tab(
                 tab,
@@ -356,7 +392,7 @@ fn failed_start_persistence_releases_the_new_pty_even_when_restart_was_already_e
             inner: registry.system.terminal.clone(),
             control: control.clone(),
         });
-        registry.store.as_ref().unwrap().reject_writes();
+        registry.persistence.store().unwrap().reject_writes();
         let (channel, _) = output();
         assert!(registry.start(tab, 80, 24, channel).is_err());
         assert!(control
@@ -365,12 +401,15 @@ fn failed_start_persistence_releases_the_new_pty_even_when_restart_was_already_e
             .as_ref()
             .expect("Real PTY must have been spawned")
             .released());
-        assert!(registry.terminals.is_empty());
-        assert_eq!(registry.sessions[0].tabs[0].resume_on_start, enabled);
+        assert!(registry.runtime.terminals.is_empty());
+        assert_eq!(
+            registry.workspace.sessions[0].tabs[0].resume_on_start,
+            enabled
+        );
         assert_eq!(
             registry
-                .store
-                .as_ref()
+                .persistence
+                .store()
                 .unwrap()
                 .load()
                 .unwrap()

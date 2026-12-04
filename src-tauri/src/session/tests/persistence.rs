@@ -6,10 +6,10 @@ fn fixture() -> (Directory, SessionRegistry, u64, u64, u64, u64) {
     let data = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("First".into(), data.path()).unwrap();
-    let first = registry.sessions[0].id;
-    let primary = registry.sessions[0].tabs[0].id;
+    let first = registry.workspace.sessions[0].id;
+    let primary = registry.workspace.sessions[0].tabs[0].id;
     registry.create_tab(first).unwrap();
-    let secondary = registry.sessions[0].tabs[1].id;
+    let secondary = registry.workspace.sessions[0].tabs[1].id;
     registry.select_tab(primary).unwrap();
     registry
         .set_tab_layout(
@@ -31,10 +31,10 @@ fn fixture() -> (Directory, SessionRegistry, u64, u64, u64, u64) {
         )
         .unwrap();
     registry.create("Second".into(), data.path()).unwrap();
-    let second = registry.sessions[1].id;
+    let second = registry.workspace.sessions[1].id;
     // Include a real archived payload in the data that targeted writes must retain.
     registry.create("Archived".into(), data.path()).unwrap();
-    let archived = registry.selected_id.unwrap();
+    let archived = registry.workspace.selected_id.unwrap();
     registry.close(archived, false).unwrap();
     registry.select(second).unwrap();
     (data, registry, first, second, primary, secondary)
@@ -68,8 +68,8 @@ fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
         .query_row("SELECT payload_json FROM archives", [], |row| row.get(0))
         .unwrap();
     install_write_audit(&db);
-    let project = registry.sessions[0].project_id;
-    let untouched = serde_json::to_value(&registry.sessions[1]).unwrap();
+    let project = registry.workspace.sessions[0].project_id;
+    let untouched = serde_json::to_value(&registry.workspace.sessions[1]).unwrap();
     registry.select(first).unwrap();
     registry.select_tab(secondary).unwrap();
     registry.rename_tab(primary, "Renamed tab".into()).unwrap();
@@ -85,14 +85,20 @@ fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
     registry
         .update_project(project, "Renamed project".into(), data.path())
         .unwrap();
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(secondary));
-    assert_eq!(registry.sessions[0].layout().selected, Some(primary));
     assert_eq!(
-        registry.sessions[0].layout().direction.as_deref(),
+        registry.workspace.sessions[0].selected_tab_id,
+        Some(secondary)
+    );
+    assert_eq!(
+        registry.workspace.sessions[0].layout().selected,
+        Some(primary)
+    );
+    assert_eq!(
+        registry.workspace.sessions[0].layout().direction.as_deref(),
         Some("right")
     );
     assert_eq!(
-        serde_json::to_value(&registry.sessions[1]).unwrap(),
+        serde_json::to_value(&registry.workspace.sessions[1]).unwrap(),
         untouched
     );
     let writes: Vec<(String, u64)> = db
@@ -122,11 +128,20 @@ fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
     );
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         expected
     );
     // No-op selections and renames must not even attempt a database write.
-    registry.store.as_ref().unwrap().reject_writes();
+    registry.persistence.store().unwrap().reject_writes();
     registry.select(first).unwrap();
     registry.select_tab(secondary).unwrap();
     registry.rename_tab(primary, "Renamed tab".into()).unwrap();
@@ -139,8 +154,8 @@ fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
     // A later full-snapshot failure must roll back to the targeted commits.
     assert!(registry.fold_project(project, true).is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
-    assert_eq!(registry.selected_id, Some(first));
-    assert_ne!(registry.selected_id, Some(second));
+    assert_eq!(registry.workspace.selected_id, Some(first));
+    assert_ne!(registry.workspace.selected_id, Some(second));
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
     assert_eq!(serde_json::to_value(restored.snapshot()).unwrap(), expected);
@@ -149,9 +164,9 @@ fn targeted_updates_change_only_owner_rows_and_preserve_rollback_baseline() {
 #[test]
 fn targeted_write_failures_leave_memory_and_disk_unchanged() {
     let (data, mut registry, first, _, primary, secondary) = fixture();
-    let project = registry.sessions[0].project_id;
+    let project = registry.workspace.sessions[0].project_id;
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
-    registry.store.as_ref().unwrap().reject_writes();
+    registry.persistence.store().unwrap().reject_writes();
     assert!(registry.select(first).is_err());
     assert!(registry.select_tab(secondary).is_err());
     assert!(registry.rename_tab(primary, "Rejected".into()).is_err());
@@ -188,18 +203,33 @@ fn split_selection_commit_failure_rolls_back_both_panes_and_connection_remains_u
     .unwrap();
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
     assert!(registry.select_tab(secondary).is_err());
-    assert_eq!(registry.sessions[0].selected_tab_id, Some(primary));
-    assert_eq!(registry.sessions[0].layout().selected, Some(secondary));
+    assert_eq!(
+        registry.workspace.sessions[0].selected_tab_id,
+        Some(primary)
+    );
+    assert_eq!(
+        registry.workspace.sessions[0].layout().selected,
+        Some(secondary)
+    );
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         expected
     );
     db.execute_batch("DROP TRIGGER fail_selection;").unwrap();
     registry.select_tab(secondary).unwrap();
     let session = registry
-        .store
-        .as_ref()
+        .persistence
+        .store()
         .unwrap()
         .load()
         .unwrap()
@@ -215,7 +245,7 @@ fn split_selection_commit_failure_rolls_back_both_panes_and_connection_remains_u
 #[test]
 fn targeted_storage_reports_a_missing_row_instead_of_succeeding() {
     let (_data, mut registry, _, _, primary, _) = fixture();
-    let store = registry.store.as_mut().unwrap();
+    let store = registry.persistence.store_mut().unwrap();
     assert!(store
         .update(&MetadataUpdate::TabName {
             id: u64::MAX,
@@ -246,7 +276,7 @@ fn targeted_metadata_benchmark() {
     const ITERATIONS: usize = 20;
     for (session_count, tabs_per_session) in [(2_u64, 3_u64), (200, 10)] {
         let (data, mut registry, _, _, _, _) = fixture();
-        let mut metadata = registry.store.as_ref().unwrap().load().unwrap();
+        let mut metadata = registry.persistence.store().unwrap().load().unwrap();
         let template = metadata.snapshot.sessions[0].clone();
         metadata.snapshot.sessions = (1..=session_count)
             .map(|id| {
@@ -279,7 +309,12 @@ fn targeted_metadata_benchmark() {
         metadata.session_sequence = session_count;
         metadata.tab_sequence = session_count * tabs_per_session;
         metadata.archives.clear();
-        registry.store.as_mut().unwrap().save(&metadata).unwrap();
+        registry
+            .persistence
+            .store_mut()
+            .unwrap()
+            .save(&metadata)
+            .unwrap();
         drop(registry);
         let mut registry = SessionRegistry::open(&data.0).unwrap();
         for operation in [
@@ -307,7 +342,8 @@ fn targeted_metadata_benchmark() {
                                 registry.rename_tab(1, name).unwrap();
                             }
                             "configure-tab" => {
-                                let mut config = registry.sessions[0].tabs[0].config.clone();
+                                let mut config =
+                                    registry.workspace.sessions[0].tabs[0].config.clone();
                                 config["args"] = serde_json::json!([name]);
                                 registry.configure_plugin_tab(1, config).unwrap();
                             }
@@ -323,24 +359,26 @@ fn targeted_metadata_benchmark() {
                         }
                     } else {
                         match operation {
-                            "select-session" => registry.selected_id = Some(id),
-                            "select-tab" => registry.sessions[0].activate_layout_tab(id, false),
-                            "rename-tab" => registry.sessions[0].tabs[0].name = name,
+                            "select-session" => registry.workspace.selected_id = Some(id),
+                            "select-tab" => {
+                                registry.workspace.sessions[0].activate_layout_tab(id, false)
+                            }
+                            "rename-tab" => registry.workspace.sessions[0].tabs[0].name = name,
                             "configure-tab" => {
                                 registry.ensure_tab_available(1).unwrap();
-                                let tab = &registry.sessions[0].tabs[0];
+                                let tab = &registry.workspace.sessions[0].tabs[0];
                                 let mut config = tab.config.clone();
                                 config["args"] = serde_json::json!([name]);
                                 crate::plugins::validate(&tab.kind, tab.config_version, &config)
                                     .unwrap();
-                                registry.sessions[0].tabs[0].config = config;
+                                registry.workspace.sessions[0].tabs[0].config = config;
                             }
                             _ => {
                                 registry.ensure_session_available(1).unwrap();
                                 let data = if operation == "replace-tab-data" {
-                                    &mut registry.sessions[0].tabs[0].plugin_data
+                                    &mut registry.workspace.sessions[0].tabs[0].plugin_data
                                 } else {
-                                    &mut registry.sessions[0].plugin_data
+                                    &mut registry.workspace.sessions[0].plugin_data
                                 };
                                 let revision =
                                     data.get("benchmark").map_or(0, |data| data.revision);
@@ -367,11 +405,11 @@ fn config_and_namespace_updates_touch_only_owner_rows_and_preserve_legacy_pr() {
     let (data, mut registry, first, _, primary, _) = fixture();
     let db = Connection::open(data.0.join("workspaces.sqlite3")).unwrap();
     install_write_audit(&db);
-    let other = serde_json::to_value(&registry.sessions[1]).unwrap();
+    let other = serde_json::to_value(&registry.workspace.sessions[1]).unwrap();
     let archive: String = db
         .query_row("SELECT payload_json FROM archives", [], |row| row.get(0))
         .unwrap();
-    let mut config = registry.sessions[0].tabs[0].config.clone();
+    let mut config = registry.workspace.sessions[0].tabs[0].config.clone();
     config["args"] = serde_json::json!(["literal; 日本語"]);
     registry
         .configure_plugin_tab(primary, config.clone())
@@ -429,13 +467,19 @@ fn config_and_namespace_updates_touch_only_owner_rows_and_preserve_legacy_pr() {
         )
         .unwrap();
     assert!(legacy.is_none());
-    assert!(registry.sessions[0].pull_request.is_none());
-    assert_eq!(registry.sessions[0].plugin_data["pull-request"].revision, 2);
+    assert!(registry.workspace.sessions[0].pull_request.is_none());
     assert_eq!(
-        registry.sessions[0].plugin_data["opaque"].value,
+        registry.workspace.sessions[0].plugin_data["pull-request"].revision,
+        2
+    );
+    assert_eq!(
+        registry.workspace.sessions[0].plugin_data["opaque"].value,
         serde_json::json!({"preserve":"unrelated payload"})
     );
-    assert_eq!(serde_json::to_value(&registry.sessions[1]).unwrap(), other);
+    assert_eq!(
+        serde_json::to_value(&registry.workspace.sessions[1]).unwrap(),
+        other
+    );
     assert_eq!(
         db.query_row("SELECT payload_json FROM archives", [], |row| row
             .get::<_, String>(0))
@@ -462,11 +506,20 @@ fn config_and_namespace_updates_touch_only_owner_rows_and_preserve_legacy_pr() {
     );
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         expected
     );
     assert!(registry
-        .fold_project(registry.sessions[0].project_id, true)
+        .fold_project(registry.workspace.sessions[0].project_id, true)
         .is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
     drop(registry);
@@ -479,11 +532,11 @@ fn config_and_namespace_updates_touch_only_owner_rows_and_preserve_legacy_pr() {
 #[test]
 fn failed_config_and_namespace_commits_preserve_values_and_revisions() {
     let (data, mut registry, first, _, primary, _) = fixture();
-    let original = registry.sessions[0].tabs[0].config.clone();
+    let original = registry.workspace.sessions[0].tabs[0].config.clone();
     let mut config = original.clone();
     config["args"] = serde_json::json!(["rejected"]);
     let expected = serde_json::to_value(registry.snapshot()).unwrap();
-    registry.store.as_ref().unwrap().reject_writes();
+    registry.persistence.store().unwrap().reject_writes();
     registry.configure_plugin_tab(primary, original).unwrap();
     assert!(registry.configure_plugin_tab(primary, config).is_err());
     assert!(registry
@@ -539,7 +592,16 @@ fn namespace_commit_failure_rolls_back_pr_compatibility_and_remains_retryable() 
         .is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
     assert_eq!(
-        serde_json::to_value(registry.store.as_ref().unwrap().load().unwrap().snapshot).unwrap(),
+        serde_json::to_value(
+            registry
+                .persistence
+                .store()
+                .unwrap()
+                .load()
+                .unwrap()
+                .snapshot
+        )
+        .unwrap(),
         expected
     );
     db.execute_batch("DROP TRIGGER reject_namespace;").unwrap();
@@ -549,8 +611,8 @@ fn namespace_commit_failure_rolls_back_pr_compatibility_and_remains_retryable() 
     assert_eq!(saved.revision, 1);
     assert_eq!(
         registry
-            .store
-            .as_ref()
+            .persistence
+            .store()
             .unwrap()
             .load()
             .unwrap()
@@ -607,4 +669,54 @@ fn concurrent_namespace_writers_cannot_overwrite_the_committed_revision() {
             .unwrap(),
         &committed
     );
+}
+
+#[cfg(unix)]
+#[test]
+fn full_metadata_rollback_preserves_live_runtime_ownership() {
+    let (data, mut registry, _, _, tab, _) = fixture();
+    let (channel, receive) = output();
+    let terminal = start_test(&mut registry, tab, data.path(), channel);
+    assert_eq!(read_cwd(&registry, terminal, &receive), data.path());
+    registry
+        .runtime
+        .sdk_attachments
+        .insert(tab, "current".into());
+    registry
+        .set_tab_notification(tab, "unread".into(), 3)
+        .unwrap();
+    let job = registry.runtime.admit_process(tab).unwrap();
+    let expected = serde_json::to_value(registry.snapshot()).unwrap();
+    registry.persistence.store().unwrap().reject_writes();
+    // Structural writes mutate durable memory before the full transaction.
+    let project = registry.workspace.projects[0].id;
+    assert!(registry.fold_project(project, true).is_err());
+    assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
+    assert_eq!(registry.runtime.sdk_attachments[&tab], "current");
+    assert!(registry.runtime.admit_process(tab).is_err());
+    assert!(!job.cancel.load(Ordering::Acquire));
+    assert!(matches!(
+        registry
+            .runtime
+            .terminals
+            .get_mut(&tab)
+            .unwrap()
+            .status()
+            .unwrap(),
+        Status::Running
+    ));
+    // The durable projection never includes notification/terminal presentation.
+    let stored = registry.persistence.store().unwrap().load().unwrap();
+    let stored_tab = stored
+        .snapshot
+        .sessions
+        .iter()
+        .flat_map(|session| &session.tabs)
+        .find(|item| item.id == tab)
+        .unwrap();
+    assert!(!stored_tab.runtime_present);
+    assert!(stored_tab.notifications.is_empty());
+    job.finished.store(true, Ordering::Release);
+    registry.cancel_plugin_jobs(&[tab]).unwrap();
+    registry.terminate_session(terminal, true).unwrap();
 }

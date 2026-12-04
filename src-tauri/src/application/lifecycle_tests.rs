@@ -36,9 +36,9 @@ fn fixture() -> (Shared, u64, u64) {
     registry
         .create("Closing".into(), directory.clone())
         .unwrap();
-    let first = registry.sessions[0].tabs[0].id;
+    let first = registry.workspace.sessions[0].tabs[0].id;
     registry.create("Unrelated".into(), directory).unwrap();
-    let other = registry.sessions[1].tabs[0].id;
+    let other = registry.workspace.sessions[1].tabs[0].id;
     (Arc::new(Mutex::new(registry)), first, other)
 }
 
@@ -49,6 +49,7 @@ fn slow_close_releases_registry_and_reserves_only_its_targets() {
     shared
         .lock()
         .unwrap()
+        .runtime
         .plugin_jobs
         .insert(tab, job.0.clone());
     let worker_shared = shared.clone();
@@ -93,9 +94,9 @@ fn slow_close_releases_registry_and_reserves_only_its_targets() {
     job.finish();
     worker.join().unwrap().unwrap();
     let registry = shared.lock().unwrap();
-    assert!(registry.sessions[0].tabs.is_empty());
-    assert_eq!(registry.archives.len(), 1);
-    assert!(registry.cleanup_reservations.is_empty());
+    assert!(registry.workspace.sessions[0].tabs.is_empty());
+    assert_eq!(registry.workspace.archives.len(), 1);
+    assert!(!registry.runtime.has_cleanup());
 }
 
 #[test]
@@ -106,8 +107,9 @@ fn reattachment_waits_for_both_job_types_and_stale_detach_preserves_replacement(
     let http = HeldJob::new();
     {
         let mut registry = shared.lock().unwrap();
-        registry.plugin_jobs.insert(tab, process.0.clone());
+        registry.runtime.plugin_jobs.insert(tab, process.0.clone());
         registry
+            .runtime
             .http_jobs
             .insert((tab, "request".into()), http.0.clone());
     }
@@ -119,23 +121,23 @@ fn reattachment_waits_for_both_job_types_and_stale_detach_preserves_replacement(
         .unwrap_err()
         .starts_with("busy:"));
     process.finish();
-    assert!(shared
-        .lock()
-        .unwrap()
-        .cleanup_reservations
-        .contains_key(&tab));
+    assert!(shared.lock().unwrap().runtime.tab_reserved(tab));
     http.finish();
     worker.join().unwrap().unwrap();
     let replacement = HeldJob::new();
     shared
         .lock()
         .unwrap()
+        .runtime
         .plugin_jobs
         .insert(tab, replacement.0.clone());
     detach(&shared, tab, "old").unwrap();
     let registry = shared.lock().unwrap();
-    assert_eq!(registry.sdk_attachments[&tab], "new");
-    assert!(Arc::ptr_eq(&registry.plugin_jobs[&tab], &replacement.0));
+    assert_eq!(registry.runtime.sdk_attachments[&tab], "new");
+    assert!(Arc::ptr_eq(
+        &registry.runtime.plugin_jobs[&tab],
+        &replacement.0
+    ));
     assert!(!replacement.0.cancel.load(Ordering::Acquire));
 }
 
@@ -147,6 +149,7 @@ fn timeout_releases_reservation_and_retains_unfinished_jobs_for_retry() {
     shared
         .lock()
         .unwrap()
+        .runtime
         .plugin_jobs
         .insert(tab, job.0.clone());
     assert!(detach(&shared, tab, "old")
@@ -154,14 +157,19 @@ fn timeout_releases_reservation_and_retains_unfinished_jobs_for_retry() {
         .contains("cleanup timed out"));
     {
         let mut registry = shared.lock().unwrap();
-        assert!(registry.cleanup_reservations.is_empty());
-        assert!(Arc::ptr_eq(&registry.plugin_jobs[&tab], &job.0));
-        assert_eq!(registry.sdk_attachments[&tab], "old");
+        assert!(!registry.runtime.has_cleanup());
+        assert!(Arc::ptr_eq(&registry.runtime.plugin_jobs[&tab], &job.0));
+        assert_eq!(registry.runtime.sdk_attachments[&tab], "old");
         registry.rename_tab(other, "Unaffected".into()).unwrap();
     }
     job.finish();
     detach(&shared, tab, "old").unwrap();
-    assert!(!shared.lock().unwrap().sdk_attachments.contains_key(&tab));
+    assert!(!shared
+        .lock()
+        .unwrap()
+        .runtime
+        .sdk_attachments
+        .contains_key(&tab));
 }
 
 #[test]
@@ -171,6 +179,7 @@ fn shutdown_waits_for_cleanup_and_blocks_new_runtime_owners() {
     shared
         .lock()
         .unwrap()
+        .runtime
         .http_jobs
         .insert((tab, "request".into()), job.0.clone());
     let worker_shared = shared.clone();
@@ -203,9 +212,9 @@ fn shutdown_waits_for_cleanup_and_blocks_new_runtime_owners() {
         .unwrap();
     worker.join().unwrap();
     let registry = shared.lock().unwrap();
-    assert!(registry.http_jobs.is_empty());
-    assert!(registry.shutdown_reservation.is_none());
-    assert!(registry.shutdown_complete);
+    assert!(registry.runtime.http_jobs.is_empty());
+    assert!(!registry.runtime.shutdown_reserved());
+    assert!(registry.runtime.shutdown_complete);
     drop(registry);
     assert!(attach(&shared, other, "after-shutdown".into())
         .unwrap_err()

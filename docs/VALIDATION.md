@@ -698,3 +698,21 @@ mise exec -- xvfb-run -a python3 scripts/check-lifecycle.py --split --driver /us
 
 Run the bundled GUI build after Cargo tests: tests can replace the GUI executable
 with a development binary that expects a Vite server.
+
+## Workspace/runtime separation (2026-12-04)
+
+The item 4 ownership refactor passed 243 Rust tests with `--test-threads=1`,
+including real PTY rollback/cleanup tests and five new boundary tests. Three
+existing ignored tests remain ignored; the known legacy archive fixture failure
+(`duplicate column name: description`) remains excluded. Parallel runs exposed
+an intermittent extra-event assertion in
+`watches_replacements_and_recreation_without_reporting_siblings`; its isolated
+retry and the full sequential suite passed.
+
+Native WebKitGTK lifecycle validation passed all 15 scenarios with `--split`:
+`/tmp/terminal-lifecycle-validation-h01uoohj/report.json`. Private Wayland settings,
+scoped PR credentials and Quit/restart validation passed all four scenarios:
+`/tmp/ongleet-settings-native-29n_pric/report.json`. Both report no surviving test
+processes. Frontend build, SDK settings/refresh queue and terminal history/reuse
+checks passed. This evidence covers the refactor's exercised paths; the wider
+platform and physical-input gates remain open.

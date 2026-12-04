@@ -1,10 +1,8 @@
-use crate::storage::{Metadata, MetadataStore, MetadataUpdate};
-use crate::terminal_session::TerminalSession;
+use crate::storage::MetadataUpdate;
+use crate::workspace::{WorkspacePersistence, WorkspaceState};
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 pub mod archives;
-pub mod cleanup;
 pub type PluginData = std::collections::BTreeMap<String, Namespace>;
 #[derive(Debug, Clone, PartialEq, Deserialize, Serialize)]
 pub struct Namespace {
@@ -80,33 +78,9 @@ pub struct SessionRegistry {
     pub(crate) system: crate::system::SystemServices,
     data_directory: Option<std::path::PathBuf>,
     pub(crate) actions_directory: Option<std::path::PathBuf>,
-    projects: Vec<Project>,
-    next_project_id: u64,
-    sessions: Vec<Session>,
-    store: Option<MetadataStore>,
-    last_saved: Option<Metadata>,
-    archives: Vec<archives::Archive>,
-    next_archive_id: u64,
-    archive_cleanup_error: Option<String>,
-    selected_id: Option<u64>,
-    next_id: u64,
-    next_terminal_id: u64,
-    next_tab_id: u64,
-    // Keyed by tab ID, never by navigation selection or session position.
-    pub terminals: HashMap<u64, TerminalSession>,
-    codex_activity: HashMap<u64, crate::codex::Activity>,
-    tab_notifications: HashMap<u64, std::collections::BTreeMap<String, u32>>,
-    focused_tabs: std::collections::HashSet<u64>,
-    completed_turns: HashMap<u64, (String, u64)>,
-    pub file_watches: HashMap<u64, crate::core::fs::watch::Watch>,
-    pub interactions: crate::core::interactions::Broker,
-    pub sdk_attachments: HashMap<u64, String>,
-    pub http_jobs: HashMap<(u64, String), std::sync::Arc<crate::plugins::Job>>,
-    pub plugin_jobs: HashMap<u64, std::sync::Arc<crate::plugins::Job>>,
-    cleanup_reservations: HashMap<u64, std::sync::Arc<()>>,
-    shutdown_reservation: Option<std::sync::Arc<()>>,
-    session_cleanup_reservations: HashMap<u64, std::sync::Arc<()>>,
-    shutdown_complete: bool,
+    pub(crate) workspace: WorkspaceState,
+    persistence: WorkspacePersistence,
+    pub(crate) runtime: crate::runtime::RuntimeState,
 }
 
 impl SessionRegistry {
@@ -125,70 +99,21 @@ impl SessionRegistry {
         directory: &std::path::Path,
         system: crate::system::SystemServices,
     ) -> Result<Self, String> {
-        let store = MetadataStore::open_with(directory, system.files.as_ref())?;
-        let metadata = store.load()?;
+        let (workspace, persistence) =
+            WorkspacePersistence::open(directory, system.files.as_ref())?;
         let registry = Self {
             system,
             data_directory: Some(directory.to_path_buf()),
-            projects: metadata.snapshot.projects.clone(),
-            next_project_id: metadata.project_sequence,
-            sessions: metadata.snapshot.sessions.clone(),
-            selected_id: metadata.snapshot.selected_id,
-            next_id: metadata.session_sequence,
-            next_tab_id: metadata.tab_sequence,
-            store: Some(store),
-            archives: metadata.archives.clone(),
-            next_archive_id: metadata.archive_sequence,
-            archive_cleanup_error: None,
-            last_saved: Some(metadata),
+            workspace,
+            persistence,
             actions_directory: None,
-            next_terminal_id: 0,
-            terminals: HashMap::new(),
-            codex_activity: HashMap::new(),
-            tab_notifications: Default::default(),
-            focused_tabs: Default::default(),
-            completed_turns: Default::default(),
-            interactions: Default::default(),
-            sdk_attachments: HashMap::new(),
-            file_watches: HashMap::new(),
-            plugin_jobs: HashMap::new(),
-            http_jobs: HashMap::new(),
-            cleanup_reservations: Default::default(),
-            shutdown_reservation: None,
-            session_cleanup_reservations: Default::default(),
-            shutdown_complete: false,
+            runtime: Default::default(),
         };
         Ok(registry)
     }
 
     fn persist(&mut self) -> Result<Snapshot, String> {
-        for session in &mut self.sessions {
-            session.normalize_layout();
-        }
-        let metadata = Metadata {
-            snapshot: self.snapshot(),
-            archives: self.archives.clone(),
-            archive_sequence: self.next_archive_id,
-            project_sequence: self.next_project_id,
-            session_sequence: self.next_id,
-            tab_sequence: self.next_tab_id,
-        };
-        if let Some(store) = &mut self.store {
-            if let Err(error) = store.save(&metadata) {
-                if let Some(previous) = &self.last_saved {
-                    self.projects = previous.snapshot.projects.clone();
-                    self.next_project_id = previous.project_sequence;
-                    self.sessions = previous.snapshot.sessions.clone();
-                    self.selected_id = previous.snapshot.selected_id;
-                    self.next_id = previous.session_sequence;
-                    self.next_tab_id = previous.tab_sequence;
-                    self.archives = previous.archives.clone();
-                    self.next_archive_id = previous.archive_sequence;
-                }
-                return Err(error);
-            }
-            self.last_saved = Some(metadata);
-        }
+        self.persistence.save(&mut self.workspace)?;
         Ok(self.snapshot())
     }
 
@@ -198,63 +123,11 @@ impl SessionRegistry {
     }
 
     fn commit_metadata_update(&mut self, update: MetadataUpdate) -> Result<(), String> {
-        if let Some(store) = &mut self.store {
-            store.update(&update)?;
-        }
-        // Failed writes leave memory untouched. Successful writes must also
-        // survive a later full-snapshot rollback without cloning all metadata.
-        update.apply(
-            &mut self.projects,
-            &mut self.sessions,
-            &mut self.selected_id,
-        );
-        if let Some(saved) = &mut self.last_saved {
-            update.apply(
-                &mut saved.snapshot.projects,
-                &mut saved.snapshot.sessions,
-                &mut saved.snapshot.selected_id,
-            );
-        }
-        Ok(())
+        self.persistence.update(&mut self.workspace, update)
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            projects: self.projects.clone(),
-            sessions: self
-                .sessions
-                .iter()
-                .cloned()
-                .map(|mut session| {
-                    session.tags = session.visible_tags();
-                    for tab in &mut session.tabs {
-                        tab.notifications = self
-                            .tab_notifications
-                            .get(&tab.id)
-                            .filter(|_| tab.is_open)
-                            .cloned()
-                            .unwrap_or_default();
-                        tab.runtime_present = self.terminals.contains_key(&tab.id);
-                        tab.codex_activity = self.codex_activity.get(&tab.id).map(|activity| {
-                            if !tab.resume_on_start {
-                                crate::codex::Activity::Stopped
-                            } else {
-                                *activity
-                            }
-                        });
-                    }
-                    session
-                        .tags
-                        .retain(|tag| !tag.name.eq_ignore_ascii_case("Codex"));
-                    if let Some(tag) = codex_summary(&session.tabs) {
-                        session.tags.push(tag);
-                        session.tags.sort_by(|a, b| b.priority.cmp(&a.priority));
-                    }
-                    session
-                })
-                .collect(),
-            selected_id: self.selected_id,
-        }
+        self.runtime.project(self.workspace.snapshot())
     }
 
     pub fn create_from_first_action(
@@ -266,7 +139,7 @@ impl SessionRegistry {
         description: String,
     ) -> Result<Snapshot, String> {
         let group = project_id
-            .or_else(|| self.projects.first().map(|g| g.id))
+            .or_else(|| self.workspace.projects.first().map(|g| g.id))
             .ok_or("Create a project first")?;
         self.project(group)?;
         // Validate the YAML before changing metadata. Each opening owns its copy.
@@ -283,10 +156,10 @@ impl SessionRegistry {
     pub fn create(&mut self, name: String, directory: String) -> Result<Snapshot, String> {
         valid_name(name.clone())?;
         validate_directory(&directory)?;
-        if self.projects.is_empty() {
+        if self.workspace.projects.is_empty() {
             self.create_project("Default".into(), directory.clone())?;
         }
-        self.create_in_project(self.projects[0].id, name, directory)
+        self.create_in_project(self.workspace.projects[0].id, name, directory)
     }
 
     #[cfg(test)]
@@ -316,36 +189,37 @@ impl SessionRegistry {
             directory
         };
         validate_directory(&directory)?;
-        self.next_id += 1;
-        self.sessions.push(Session {
+        self.workspace.next_id += 1;
+        self.workspace.sessions.push(Session {
             description,
             tags: vec![],
             plugin_data: Default::default(),
             pull_request: None,
             project_id,
-            id: self.next_id,
+            id: self.workspace.next_id,
             name,
             base_directory: directory,
-            display_order: self.sessions.len(),
+            display_order: self.workspace.sessions.len(),
             tabs: vec![],
             selected_tab_id: None,
         });
-        self.projects
+        self.workspace
+            .projects
             .iter_mut()
             .find(|g| g.id == project_id)
             .unwrap()
             .collapsed = false;
-        self.selected_id = Some(self.next_id);
+        self.workspace.selected_id = Some(self.workspace.next_id);
         if let Some(action) = initial_action {
             self.create_plugin_tab(
-                self.next_id,
+                self.workspace.next_id,
                 action.name,
                 action.kind,
                 action.config_version,
                 action.config,
             )
         } else {
-            self.insert_tab(self.next_id, None)
+            self.insert_tab(self.workspace.next_id, None)
         }
     }
 
@@ -371,6 +245,7 @@ impl SessionRegistry {
         self.project(project_id)?;
         let name = valid_name(name)?;
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|w| w.id == id)
@@ -401,26 +276,27 @@ impl SessionRegistry {
     }
 
     pub fn select(&mut self, id: u64) -> Result<Snapshot, String> {
-        if !self.sessions.iter().any(|w| w.id == id) {
+        if !self.workspace.sessions.iter().any(|w| w.id == id) {
             return Err("Session is unavailable".into());
         }
-        if self.selected_id == Some(id) {
+        if self.workspace.selected_id == Some(id) {
             return Ok(self.snapshot());
         }
         self.persist_update(MetadataUpdate::SelectedSession(id))
     }
 
     pub fn reorder(&mut self, id: u64, position: usize) -> Result<Snapshot, String> {
-        if position >= self.sessions.len() {
+        if position >= self.workspace.sessions.len() {
             return Err("Invalid session position".into());
         }
         let index = self
+            .workspace
             .sessions
             .iter()
             .position(|w| w.id == id)
             .ok_or("Session is unavailable")?;
-        let session = self.sessions.remove(index);
-        self.sessions.insert(position, session);
+        let session = self.workspace.sessions.remove(index);
+        self.workspace.sessions.insert(position, session);
         self.normalize_order();
         self.persist()
     }
@@ -435,14 +311,20 @@ impl SessionRegistry {
         self.finish_session_closure(id, confirmed, item)
     }
 
-    pub(super) fn prepare_session_closure(
+    pub(crate) fn prepare_session_closure(
         &mut self,
         id: u64,
         confirmed: bool,
     ) -> Result<(archives::ArchivedItem, Vec<u64>), String> {
         self.ensure_session_available(id)?;
         self.run_archive_maintenance();
-        let mut session = self.sessions.iter().find(|s| s.id == id).unwrap().clone();
+        let mut session = self
+            .workspace
+            .sessions
+            .iter()
+            .find(|s| s.id == id)
+            .unwrap()
+            .clone();
         self.capture_restart_flags(&mut session.tabs);
         let project = self.project(session.project_id)?.clone();
         let tabs = session.tabs.iter().map(|tab| tab.id).collect::<Vec<_>>();
@@ -450,7 +332,7 @@ impl SessionRegistry {
         Ok((archives::ArchivedItem::Session { session, project }, tabs))
     }
 
-    pub(super) fn finish_session_closure(
+    pub(crate) fn finish_session_closure(
         &mut self,
         id: u64,
         confirmed: bool,
@@ -459,45 +341,52 @@ impl SessionRegistry {
         self.ensure_session_available(id)?;
         let archive = self.prepare_archive(item)?;
         let index = self
+            .workspace
             .sessions
             .iter()
             .position(|session| session.id == id)
             .unwrap();
-        let plugin_tabs: Vec<_> = self.sessions[index].tabs.iter().map(|t| t.id).collect();
+        let plugin_tabs: Vec<_> = self.workspace.sessions[index]
+            .tabs
+            .iter()
+            .map(|t| t.id)
+            .collect();
         self.cancel_plugin_jobs(&plugin_tabs)?;
         let terminal_ids: Vec<_> = plugin_tabs
             .iter()
-            .filter_map(|tab| self.terminals.get(tab).map(|terminal| terminal.id))
+            .filter_map(|tab| self.runtime.terminals.get(tab).map(|terminal| terminal.id))
             .collect();
         for terminal in terminal_ids {
             self.terminate_session(terminal, confirmed)?;
         }
         for tab in &plugin_tabs {
-            self.file_watches.remove(tab);
-            self.interactions.detach(*tab);
-            self.sdk_attachments.remove(tab);
+            self.runtime.file_watches.remove(tab);
+            self.runtime.interactions.detach(*tab);
+            self.runtime.sdk_attachments.remove(tab);
         }
-        self.sessions.remove(index);
+        self.workspace.sessions.remove(index);
         self.record_archive(archive);
         self.normalize_order();
-        if self.selected_id == Some(id) {
-            self.selected_id = self
+        if self.workspace.selected_id == Some(id) {
+            self.workspace.selected_id = self
+                .workspace
                 .sessions
-                .get(index.min(self.sessions.len().saturating_sub(1)))
+                .get(index.min(self.workspace.sessions.len().saturating_sub(1)))
                 .map(|session| session.id);
         }
         self.persist()
     }
 
     fn normalize_order(&mut self) {
-        for (order, session) in self.sessions.iter_mut().enumerate() {
+        for (order, session) in self.workspace.sessions.iter_mut().enumerate() {
             session.display_order = order;
         }
     }
 
     fn tab_session_mut(&mut self, tab_id: u64) -> Result<&mut Session, String> {
         self.ensure_tab_available(tab_id)?;
-        self.sessions
+        self.workspace
+            .sessions
             .iter_mut()
             .find(|w| w.tabs.iter().any(|t| t.id == tab_id))
             .ok_or("Tab is unavailable".into())
@@ -506,7 +395,8 @@ impl SessionRegistry {
     /// Borrow the owner for SDK authorization without cloning a workspace snapshot.
     pub(crate) fn tab_session(&self, tab_id: u64) -> Result<&Session, String> {
         self.ensure_tab_available(tab_id)?;
-        self.sessions
+        self.workspace
+            .sessions
             .iter()
             .find(|session| session.tabs.iter().any(|tab| tab.id == tab_id))
             .ok_or("Tab is unavailable".into())
@@ -559,6 +449,7 @@ impl SessionRegistry {
             association.validate()?;
         }
         let tabs: Vec<_> = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.id == session_id)
@@ -569,6 +460,7 @@ impl SessionRegistry {
             .collect();
         self.cancel_plugin_jobs(&tabs)?;
         let data = &mut self
+            .workspace
             .sessions
             .iter_mut()
             .find(|s| s.id == session_id)
@@ -586,41 +478,13 @@ impl SessionRegistry {
         Ok(self.snapshot())
     }
     pub fn prepare_plugin_attachment(&mut self, tab: u64) -> Result<(), String> {
-        self.cancel_plugin_jobs(&[tab])?;
-        self.interactions.begin_attach(tab);
-        self.file_watches.remove(&tab);
-        Ok(())
+        self.runtime.prepare_plugin_attachment(tab)
     }
     pub fn cancel_plugin_work(&mut self, tab: u64) -> Result<(), String> {
-        self.cancel_plugin_jobs(&[tab])?;
-        self.interactions.detach(tab);
-        self.file_watches.remove(&tab);
-        Ok(())
+        self.runtime.cancel_plugin_work(tab)
     }
     pub fn cancel_plugin_jobs(&mut self, tabs: &[u64]) -> Result<(), String> {
-        use std::sync::atomic::Ordering;
-        let jobs = self.jobs_for_tabs(tabs);
-        for job in &jobs {
-            job.cancel.store(true, Ordering::Release);
-        }
-        // Shared callers wait through cleanup::run, outside the registry lock.
-        if jobs.iter().any(|job| !job.finished.load(Ordering::Acquire)) {
-            return Err("busy: Plugin cleanup is still running".into());
-        }
-        self.http_jobs.retain(|(id, _), _| !tabs.contains(id));
-        for id in tabs {
-            self.plugin_jobs.remove(id);
-        }
-        Ok(())
-    }
-}
-impl Drop for SessionRegistry {
-    fn drop(&mut self) {
-        for cancel in self.plugin_jobs.values().chain(self.http_jobs.values()) {
-            cancel
-                .cancel
-                .store(true, std::sync::atomic::Ordering::Release);
-        }
+        self.runtime.cancel_plugin_jobs(tabs)
     }
 }
 
@@ -636,6 +500,7 @@ impl SessionRegistry {
     ) -> Result<(), String> {
         self.ensure_session_available(session_id)?;
         let data = &self
+            .workspace
             .sessions
             .iter()
             .find(|session| session.id == session_id)
@@ -652,6 +517,7 @@ impl SessionRegistry {
         namespace: &str,
     ) -> Result<Option<&Namespace>, String> {
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|session| session.id == session_id)
@@ -683,6 +549,7 @@ impl SessionRegistry {
             return Err("Invalid namespace version".into());
         }
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|session| session.id == session_id)
@@ -776,7 +643,7 @@ pub struct TagIndicator {
     pub members: Vec<String>,
 }
 
-fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
+pub(crate) fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
     use crate::codex::Activity;
     let indicators: Vec<_> = [
         (Activity::Question, "Question", "#f59e0b"),
@@ -825,7 +692,7 @@ impl PluginTab {
     }
 }
 impl Session {
-    fn visible_tags(&self) -> Vec<SessionTag> {
+    pub(crate) fn visible_tags(&self) -> Vec<SessionTag> {
         let mut tags = self.session_tags();
         for tab in self.tabs.iter().filter(|tab| tab.is_open) {
             tags.extend(tab.owned_tags().into_iter().map(|entry| entry.tag));
@@ -846,6 +713,7 @@ impl Session {
 impl SessionRegistry {
     pub fn add_session_tag(&mut self, id: u64, tag: SessionTag) -> Result<Snapshot, String> {
         let mut tags = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.id == id)
@@ -864,6 +732,7 @@ impl SessionRegistry {
 
     pub fn remove_session_tag(&mut self, id: u64, name: String) -> Result<Snapshot, String> {
         let mut tags = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.id == id)
@@ -880,6 +749,7 @@ impl SessionRegistry {
     fn set_session_tags(&mut self, id: u64, mut tags: Vec<SessionTag>) -> Result<Snapshot, String> {
         validate_tags(&mut tags)?;
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.id == id)
@@ -965,6 +835,7 @@ impl SessionRegistry {
         }
         self.open_plugin_tab(id)?;
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.tabs.iter().any(|t| t.id == id))
@@ -1008,30 +879,12 @@ impl SessionRegistry {
 impl SessionRegistry {
     pub fn set_tab_notification(&mut self, id: u64, key: String, count: u32) -> Result<(), String> {
         self.open_plugin_tab(id)?;
-        if key.is_empty() || key.len() > 80 || key.chars().any(char::is_control) {
-            return Err("Invalid notification key".into());
-        }
-        let entries = self.tab_notifications.entry(id).or_default();
-        if count == 0 || self.focused_tabs.contains(&id) {
-            entries.remove(&key);
-        } else {
-            if !entries.contains_key(&key) && entries.len() >= 16 {
-                return Err("At most 16 notification keys per tab are allowed".into());
-            }
-            entries.insert(key, count);
-        }
-        Ok(())
+        self.runtime.set_notification(id, key, count)
     }
 
     pub fn set_tab_notification_focus(&mut self, id: u64, focused: bool) -> Result<bool, String> {
         self.open_plugin_tab(id)?;
-        if focused {
-            let changed = self.focused_tabs.insert(id);
-            let cleared = self.tab_notifications.remove(&id).is_some();
-            Ok(changed || cleared)
-        } else {
-            Ok(self.focused_tabs.remove(&id))
-        }
+        Ok(self.runtime.focus_notification(id, focused))
     }
 
     pub fn is_codex_tab(&self, tab_id: u64) -> Result<bool, String> {
@@ -1042,14 +895,14 @@ impl SessionRegistry {
             .and_then(|value| value.as_str())
             .and_then(|value| std::path::Path::new(value).file_name())
             .is_some_and(|name| name == "ong-codex" || name == "ong-codex.exe");
-        Ok(wrapper || self.codex_activity.contains_key(&tab_id))
+        Ok(wrapper || self.runtime.codex_activity.contains_key(&tab_id))
     }
 
     pub fn ensure_agent_input_ready(&self, tab_id: u64) -> Result<(), String> {
         if matches!(
-            self.codex_activity.get(&tab_id),
+            self.runtime.codex_activity.get(&tab_id),
             Some(crate::codex::Activity::Starting | crate::codex::Activity::Stopped)
-        ) || (self.is_codex_tab(tab_id)? && !self.codex_activity.contains_key(&tab_id))
+        ) || (self.is_codex_tab(tab_id)? && !self.runtime.codex_activity.contains_key(&tab_id))
         {
             return Err("Codex input is unavailable. Wait for startup and complete directory trust or other setup prompts in this tab, then retry. No input was written.".into());
         }
@@ -1058,6 +911,7 @@ impl SessionRegistry {
 
     pub fn codex_input_ready(&mut self, tab_id: u64, launch: &str) -> Result<(), String> {
         let session_id = self
+            .workspace
             .sessions
             .iter()
             .find(|session| session.tabs.iter().any(|tab| tab.id == tab_id))
@@ -1081,12 +935,13 @@ impl SessionRegistry {
             return Err("Invalid Codex launch token".into());
         }
         let session = self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.id == session_id)
             .ok_or("Session is unavailable")?;
         if !session.tabs.iter().any(|t| t.id == tab_id && t.is_open)
-            || !self.terminals.contains_key(&tab_id)
+            || !self.runtime.terminals.contains_key(&tab_id)
         {
             return Err("Terminal tab is unavailable".into());
         }
@@ -1096,19 +951,20 @@ impl SessionRegistry {
             .ok_or("Application data is unavailable")?;
         if let Some(activity) = crate::codex::activity_for_launch(data, session_id, tab_id, launch)?
         {
-            self.codex_activity.insert(tab_id, activity);
+            self.runtime.codex_activity.insert(tab_id, activity);
             if let Some(count) =
                 crate::codex::completed_turns_for_launch(data, session_id, tab_id, launch)?
             {
                 let previous = self
+                    .runtime
                     .completed_turns
                     .insert(tab_id, (launch.to_string(), count));
                 let old = previous
                     .filter(|(token, _)| token == launch)
                     .map(|(_, count)| count)
                     .unwrap_or(0);
-                if count > old && !self.focused_tabs.contains(&tab_id) {
-                    let notifications = self.tab_notifications.entry(tab_id).or_default();
+                if count > old && !self.runtime.focused_tabs.contains(&tab_id) {
+                    let notifications = self.runtime.tab_notifications.entry(tab_id).or_default();
                     let unread = notifications.entry("agent-response".into()).or_default();
                     *unread = unread.saturating_add((count - old).min(u32::MAX as u64) as u32);
                 }
@@ -1120,7 +976,8 @@ impl SessionRegistry {
 
 impl SessionRegistry {
     pub fn tags_for_tab(&self, id: u64) -> Result<Vec<SessionTag>, String> {
-        self.sessions
+        self.workspace
+            .sessions
             .iter()
             .find(|s| s.tabs.iter().any(|t| t.id == id))
             .map(Session::session_tags)
@@ -1135,32 +992,9 @@ impl Default for SessionRegistry {
             system: crate::system::services(),
             data_directory: Default::default(),
             actions_directory: Default::default(),
-            projects: Default::default(),
-            next_project_id: Default::default(),
-            sessions: Default::default(),
-            store: Default::default(),
-            last_saved: Default::default(),
-            archives: Default::default(),
-            next_archive_id: Default::default(),
-            archive_cleanup_error: Default::default(),
-            selected_id: Default::default(),
-            next_id: Default::default(),
-            next_terminal_id: Default::default(),
-            next_tab_id: Default::default(),
-            terminals: Default::default(),
-            codex_activity: Default::default(),
-            tab_notifications: Default::default(),
-            focused_tabs: Default::default(),
-            completed_turns: Default::default(),
-            file_watches: Default::default(),
-            interactions: Default::default(),
-            sdk_attachments: Default::default(),
-            http_jobs: Default::default(),
-            plugin_jobs: Default::default(),
-            cleanup_reservations: Default::default(),
-            shutdown_reservation: None,
-            session_cleanup_reservations: Default::default(),
-            shutdown_complete: false,
+            workspace: WorkspaceState::default(),
+            persistence: WorkspacePersistence::default(),
+            runtime: Default::default(),
         }
     }
 }

@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod application;
 mod branding;
 mod codex;
 mod control;
@@ -8,6 +9,7 @@ mod control;
 mod control_dispatch;
 mod core;
 mod diagnostics;
+mod runtime;
 mod system;
 use crate::core::desktop as desktop_input;
 mod instance;
@@ -16,6 +18,7 @@ mod session;
 mod storage;
 mod terminal_session;
 mod window_state;
+mod workspace;
 use session::{SessionRegistry, Snapshot, TabConfig};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
@@ -323,7 +326,7 @@ async fn close_tab(
 ) -> Result<Snapshot, String> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        session::cleanup::close_tab(&registry, id, confirmed, false)
+        application::lifecycle::close_tab(&registry, id, confirmed, false)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -346,7 +349,7 @@ async fn archive_tab(
 ) -> Result<Snapshot, String> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        session::cleanup::close_tab(&registry, id, confirmed, true)
+        application::lifecycle::close_tab(&registry, id, confirmed, true)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -473,7 +476,7 @@ async fn close_session(
 ) -> Result<Snapshot, String> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        session::cleanup::close_session(&registry, id, confirmed)
+        application::lifecycle::close_session(&registry, id, confirmed)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -482,9 +485,11 @@ async fn close_session(
 #[tauri::command]
 async fn shutdown(state: State<'_, AppRegistry>, confirmed: bool) -> Result<(), String> {
     let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || session::cleanup::shutdown(&registry, confirmed))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        application::lifecycle::shutdown(&registry, confirmed)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[derive(serde::Serialize)]
@@ -501,7 +506,7 @@ fn application_status(
 ) -> Result<ApplicationStatus, String> {
     let mut registry = state.0.lock().map_err(|e| e.to_string())?;
     let mut running_terminals = 0;
-    for session in registry.terminals.values_mut() {
+    for session in registry.runtime.terminals.values_mut() {
         if matches!(session.status()?, Status::Running) {
             running_terminals += 1;
         }
@@ -528,9 +533,11 @@ async fn finish_quit(
     registry: Arc<Mutex<SessionRegistry>>,
     confirmed: bool,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || session::cleanup::shutdown(&registry, confirmed))
-        .await
-        .map_err(|e| e.to_string())??;
+    tauri::async_runtime::spawn_blocking(move || {
+        application::lifecycle::shutdown(&registry, confirmed)
+    })
+    .await
+    .map_err(|e| e.to_string())??;
     let lifecycle = app.state::<Lifecycle>();
     lifecycle.quitting.store(true, Ordering::Release);
     app.exit(0);
@@ -686,7 +693,7 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
                 if let Some(state) = webview.try_state::<AppRegistry>() {
                     if let Ok(mut registry) = state.0.lock() {
-                        registry.interactions.disconnect();
+                        registry.runtime.interactions.disconnect();
                     }
                 }
             }
@@ -779,7 +786,7 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             if let tauri::RunEvent::Exit = event {
                 app.state::<window_state::WindowState>().save();
                 app.state::<instance::Instance>().stop();
-                let _ = session::cleanup::shutdown(&app.state::<AppRegistry>().0, true);
+                let _ = application::lifecycle::shutdown(&app.state::<AppRegistry>().0, true);
             }
         });
     Ok(())

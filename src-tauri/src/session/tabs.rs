@@ -6,7 +6,7 @@ impl SessionRegistry {
     pub fn create_tab(&mut self, session_id: u64) -> Result<Snapshot, String> {
         // Existing lifecycle fixtures explicitly work in the newly created terminal.
         self.insert_tab(session_id, None)?;
-        self.select_tab(self.next_tab_id)
+        self.select_tab(self.workspace.next_tab_id)
     }
 
     #[cfg(test)]
@@ -23,7 +23,7 @@ impl SessionRegistry {
             1,
             serde_json::to_value(config).map_err(|e| e.to_string())?,
         )?;
-        self.select_tab(self.next_tab_id)
+        self.select_tab(self.workspace.next_tab_id)
     }
 
     pub(super) fn insert_tab(
@@ -34,7 +34,7 @@ impl SessionRegistry {
         let auto_start = template.is_some();
         let (name, config) = template.unwrap_or_else(|| {
             (
-                format!("Terminal {}", self.next_tab_id + 1),
+                format!("Terminal {}", self.workspace.next_tab_id + 1),
                 TabConfig::default(),
             )
         });
@@ -47,7 +47,7 @@ impl SessionRegistry {
         )?;
         if !auto_start {
             self.persist_restart_flags(vec![RestartState {
-                tab_id: self.next_tab_id,
+                tab_id: self.workspace.next_tab_id,
                 resume_on_start: false,
             }])?;
             return Ok(self.snapshot());
@@ -70,6 +70,7 @@ impl SessionRegistry {
         }
         crate::plugins::validate(&kind, config_version, &config)?;
         let directory = &self
+            .workspace
             .sessions
             .iter()
             .find(|s| s.id == session_id)
@@ -78,6 +79,7 @@ impl SessionRegistry {
         let config = crate::plugins::initialize(&kind, config, directory)?;
         let auto_start = crate::plugins::has_runtime(&kind);
         let session = self
+            .workspace
             .sessions
             .iter_mut()
             .find(|w| w.id == session_id)
@@ -93,7 +95,7 @@ impl SessionRegistry {
             name = format!("{base_name} {suffix}");
             suffix += 1;
         }
-        self.next_tab_id += 1;
+        self.workspace.next_tab_id += 1;
         session.tabs.push(PluginTab {
             runtime_present: false,
             codex_activity: None,
@@ -103,12 +105,12 @@ impl SessionRegistry {
             config_version,
             is_open: true,
             resume_on_start: auto_start,
-            id: self.next_tab_id,
+            id: self.workspace.next_tab_id,
             name,
             display_order: session.tabs.len(),
             config,
         });
-        session.open_layout_tab(self.next_tab_id);
+        session.open_layout_tab(self.workspace.next_tab_id);
         self.persist()
     }
 
@@ -249,7 +251,7 @@ impl SessionRegistry {
         self.finish_tab_closure(id, confirmed, item)
     }
 
-    pub(super) fn prepare_tab_closure(
+    pub(crate) fn prepare_tab_closure(
         &mut self,
         id: u64,
         confirmed: bool,
@@ -277,7 +279,7 @@ impl SessionRegistry {
         Ok(item)
     }
 
-    pub(super) fn finish_tab_closure(
+    pub(crate) fn finish_tab_closure(
         &mut self,
         id: u64,
         confirmed: bool,
@@ -319,13 +321,13 @@ impl SessionRegistry {
 
     fn cleanup_tab_runtime(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
         self.cancel_plugin_work(id)?;
-        if let Some(session) = self.terminals.get(&id) {
+        if let Some(session) = self.runtime.terminals.get(&id) {
             self.terminate_session(session.id, confirmed)?;
         }
-        self.sdk_attachments.remove(&id);
-        self.tab_notifications.remove(&id);
-        self.focused_tabs.remove(&id);
-        self.completed_turns.remove(&id);
+        self.runtime.sdk_attachments.remove(&id);
+        self.runtime.tab_notifications.remove(&id);
+        self.runtime.focused_tabs.remove(&id);
+        self.runtime.completed_turns.remove(&id);
         Ok(())
     }
 }
@@ -360,6 +362,7 @@ impl SessionRegistry {
     pub fn open_plugin_tab(&self, id: u64) -> Result<&PluginTab, String> {
         self.ensure_tab_available(id)?;
         let tab = self
+            .workspace
             .sessions
             .iter()
             .flat_map(|s| &s.tabs)

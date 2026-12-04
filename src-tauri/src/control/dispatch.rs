@@ -27,7 +27,12 @@ fn summary(registry: &mut SessionRegistry, session: &Session) -> Result<Value, R
     let mut tabs = Vec::new();
     let mut running = 0;
     for tab in session.tabs.iter().filter(|tab| tab.is_open) {
-        let status = if let Some(id) = registry.terminals.get(&tab.id).map(|session| session.id) {
+        let status = if let Some(id) = registry
+            .runtime
+            .terminals
+            .get(&tab.id)
+            .map(|session| session.id)
+        {
             let status = registry.status(id).map_err(failed)?;
             if matches!(status, Status::Running) {
                 running += 1;
@@ -79,16 +84,16 @@ pub fn handle(
         Command::TabClose { id, confirmed } | Command::TabDelete { id, confirmed } => {
             let archive = matches!(&command, Command::TabDelete { .. });
             Some(
-                crate::session::cleanup::close_tab(shared, *id, *confirmed, archive)
+                crate::application::lifecycle::close_tab(shared, *id, *confirmed, archive)
                     .map(|_| (json!({"id": id}), Effect::None)),
             )
         }
         Command::SessionClose { id, confirmed } => Some(
-            crate::session::cleanup::close_session(shared, *id, *confirmed)
+            crate::application::lifecycle::close_session(shared, *id, *confirmed)
                 .map(|_| (json!({"closed": id}), Effect::None)),
         ),
         Command::Quit { confirmed } => Some(
-            crate::session::cleanup::shutdown(shared, *confirmed)
+            crate::application::lifecycle::shutdown(shared, *confirmed)
                 .map(|_| (json!({"quitting": true}), Effect::Quit)),
         ),
         Command::SessionPullRequest { id, target, number } => {
@@ -106,7 +111,7 @@ pub fn handle(
                         .map_err(|error| RpcError::new("invalid_argument", error))?,
                 )
             };
-            Some(crate::session::cleanup::run(
+            Some(crate::application::lifecycle::run(
                 shared,
                 false,
                 |registry| {
@@ -206,7 +211,7 @@ pub fn handle(
         Command::Show => unreachable!(),
         Command::Status => {
             let mut running = 0;
-            for session in registry.terminals.values_mut() {
+            for session in registry.runtime.terminals.values_mut() {
                 if matches!(session.status().map_err(failed)?, Status::Running) {
                     running += 1;
                 }
@@ -505,6 +510,7 @@ pub fn handle(
                 ));
             }
             let terminal = registry
+                .runtime
                 .terminals
                 .get_mut(&id)
                 .ok_or_else(|| RpcError::new("unavailable", "Tab has no running terminal"))?;

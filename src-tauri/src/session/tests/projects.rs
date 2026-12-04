@@ -5,21 +5,21 @@ fn project_reordering_persists_without_changing_sessions_or_selection() {
     let data = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let first = registry.projects[0].id;
+    let first = registry.workspace.projects[0].id;
     registry
         .create_project("Second".into(), root.path())
         .unwrap();
-    let second = registry.projects[1].id;
+    let second = registry.workspace.projects[1].id;
     registry
         .create_project("Third".into(), root.path())
         .unwrap();
-    let third = registry.projects[2].id;
+    let third = registry.workspace.projects[2].id;
     registry
         .create_in_project(second, "Keep".into(), root.path())
         .unwrap();
     registry.fold_project(second, true).unwrap();
     let sessions = serde_json::to_value(&registry.snapshot().sessions).unwrap();
-    let selected = registry.selected_id;
+    let selected = registry.workspace.selected_id;
     registry.reorder_project(third, 0).unwrap();
     registry.reorder_project(first, 2).unwrap();
     assert!(registry.reorder_project(second, 3).is_err());
@@ -28,6 +28,7 @@ fn project_reordering_persists_without_changing_sessions_or_selection() {
     let restored = SessionRegistry::open(&data.0).unwrap();
     assert_eq!(
         restored
+            .workspace
             .projects
             .iter()
             .map(|p| (p.id, p.display_order))
@@ -35,7 +36,7 @@ fn project_reordering_persists_without_changing_sessions_or_selection() {
         vec![(third, 0), (second, 1), (first, 2)]
     );
     assert!(restored.project(second).unwrap().collapsed);
-    assert_eq!(restored.selected_id, selected);
+    assert_eq!(restored.workspace.selected_id, selected);
     assert_eq!(
         serde_json::to_value(&restored.snapshot().sessions).unwrap(),
         sessions
@@ -63,8 +64,8 @@ fn projects_persist_defaults_membership_and_folding_without_touching_directories
         .unwrap()
         .selected_id
         .unwrap();
-    assert_eq!(registry.sessions[0].base_directory, first.path());
-    let tab = registry.sessions[0].selected_tab_id.unwrap();
+    assert_eq!(registry.workspace.sessions[0].base_directory, first.path());
+    let tab = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry.configure_tab(tab, TabConfig { executable: Some("/usr/bin/python3".into()), args: vec!["-u".into(), "-c".into(), "import os,time; print(os.getcwd(),flush=True); input(); print(os.getcwd(),flush=True); time.sleep(60)".into()], ..Default::default() }).unwrap();
     let (channel, receive) = output();
     let terminal_id = registry.start(tab, 80, 24, channel).unwrap();
@@ -73,13 +74,13 @@ fn projects_persist_defaults_membership_and_folding_without_touching_directories
     registry
         .update_project(group, "Renamed".into(), second.path())
         .unwrap();
-    assert_eq!(registry.terminals[&tab].id, terminal_id);
+    assert_eq!(registry.runtime.terminals[&tab].id, terminal_id);
     assert!(matches!(
         registry.status(terminal_id).unwrap(),
         Status::Running
     ));
     assert!(registry.close_project(group).is_err());
-    registry.terminals[&tab]
+    registry.runtime.terminals[&tab]
         .queue_input(b"\n".to_vec())
         .unwrap()
         .recv_timeout(Duration::from_secs(5))
@@ -93,6 +94,7 @@ fn projects_persist_defaults_membership_and_folding_without_touching_directories
         .unwrap();
     assert_eq!(
         registry
+            .workspace
             .sessions
             .iter()
             .find(|w| w.id == other)
@@ -103,7 +105,7 @@ fn projects_persist_defaults_membership_and_folding_without_touching_directories
     registry
         .update_in_project(
             other,
-            registry.projects[0].id,
+            registry.workspace.projects[0].id,
             "Override".into(),
             first.path(),
         )
@@ -173,11 +175,17 @@ fn version_one_database_migrates_sessions_and_tabs_into_default_project() {
         database.execute_batch("INSERT INTO open_tabs VALUES (12,1); UPDATE workspaces SET selected_tab_id=12; UPDATE app_state SET selected_workspace_id=7,workspace_sequence=7,tab_sequence=12;").unwrap();
     }
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    assert_eq!(registry.projects[0].name, "Default");
-    assert_eq!(registry.projects[0].root_directory, directory.path());
-    assert_eq!(registry.sessions[0].project_id, registry.projects[0].id);
-    assert_eq!(registry.selected_id, Some(7));
-    let tab = &registry.sessions[0].tabs[0];
+    assert_eq!(registry.workspace.projects[0].name, "Default");
+    assert_eq!(
+        registry.workspace.projects[0].root_directory,
+        directory.path()
+    );
+    assert_eq!(
+        registry.workspace.sessions[0].project_id,
+        registry.workspace.projects[0].id
+    );
+    assert_eq!(registry.workspace.selected_id, Some(7));
+    let tab = &registry.workspace.sessions[0].tabs[0];
     assert_eq!(tab.id, 12);
     assert!(tab.is_open && tab.resume_on_start);
     assert_eq!(tab.terminal_config().args, ["literal; 日本語"]);
@@ -185,9 +193,9 @@ fn version_one_database_migrates_sessions_and_tabs_into_default_project() {
     registry.fold_project(1, true).unwrap();
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    assert!(restored.projects[0].collapsed);
-    assert_eq!(restored.next_id, 7);
-    assert_eq!(restored.next_tab_id, 12);
+    assert!(restored.workspace.projects[0].collapsed);
+    assert_eq!(restored.workspace.next_id, 7);
+    assert_eq!(restored.workspace.next_tab_id, 12);
 }
 
 #[test]
@@ -242,7 +250,7 @@ fn new_session_uses_first_configured_action_and_rejects_invalid_yaml_atomically(
     let config = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let group = registry.projects[0].id;
+    let group = registry.workspace.projects[0].id;
     crate::actions::load_project(&config.0, group).unwrap();
     let path = crate::actions::project_path(&config.0, group);
     let action = serde_json::json!({"id":"custom", "name":"Project shell", "kind":"terminal", "config":{
@@ -286,10 +294,10 @@ fn new_session_uses_first_configured_action_and_rejects_invalid_yaml_atomically(
     registry.shutdown(true).unwrap();
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
-    assert_eq!(restored.sessions[0].tabs.len(), 1);
-    assert_eq!(restored.sessions[0].tabs[0].name, "Project shell");
+    assert_eq!(restored.workspace.sessions[0].tabs.len(), 1);
+    assert_eq!(restored.workspace.sessions[0].tabs[0].name, "Project shell");
     assert_eq!(
-        restored.sessions[0].tabs[0].terminal_config().env["ACTION_TEST"],
+        restored.workspace.sessions[0].tabs[0].terminal_config().env["ACTION_TEST"],
         "literal value"
     );
 }
@@ -302,7 +310,7 @@ fn common_environment_is_loaded_for_new_launches_and_action_overrides_win() {
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.set_actions_directory(config.0.clone());
-    let group = registry.projects[0].id;
+    let group = registry.workspace.projects[0].id;
     crate::actions::load_project(&config.0, group).unwrap();
     let mut document = serde_json::json!({"env": {"COMMON": "first $HOME; a", "SHARED": "group", "EMPTY": "", "HOME": "/common-home"}, "actions": [{"id":"probe", "name":"Probe", "kind":"terminal", "config": {
         "executable":"/usr/bin/python3", "args":["-u","-c","import os,sys,json,time,tty; tty.setraw(0); report=lambda: print(json.dumps([os.getenv('COMMON'),os.getenv('SHARED'),os.getenv('EMPTY'),os.getenv('HOME'),'PATH' in os.environ]),flush=True); report(); sys.stdin.readline(); report(); time.sleep(60)"], "env":{"SHARED":"action"}
@@ -319,7 +327,7 @@ fn common_environment_is_loaded_for_new_launches_and_action_overrides_win() {
         .unwrap()
         .selected_id
         .unwrap();
-    let tab = registry.sessions[0].selected_tab_id.unwrap();
+    let tab = registry.workspace.sessions[0].selected_tab_id.unwrap();
     let (channel, receive) = output();
     let id = registry.start(tab, 80, 24, channel).unwrap();
     let expected = serde_json::json!(["first $HOME; a", "action", "", "/common-home", true]);
@@ -329,13 +337,13 @@ fn common_environment_is_loaded_for_new_launches_and_action_overrides_win() {
     );
     document["env"]["COMMON"] = "second".into();
     crate::actions::save_project_yaml(&config.0, group, &document.to_string()).unwrap();
-    let saved = registry.sessions[0].tabs[0].terminal_config();
+    let saved = registry.workspace.sessions[0].tabs[0].terminal_config();
     assert_eq!(
         saved.env.len(),
         1,
         "Do not persist merged/inherited environments in tab metadata"
     );
-    registry.terminals[&tab]
+    registry.runtime.terminals[&tab]
         .queue_input(b"\n".to_vec())
         .unwrap()
         .recv_timeout(Duration::from_secs(5))
@@ -363,7 +371,7 @@ fn common_environment_is_loaded_for_new_launches_and_action_overrides_win() {
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
     assert_eq!(
-        restored.sessions[0].tabs[0].terminal_config().env,
+        restored.workspace.sessions[0].tabs[0].terminal_config().env,
         saved.env
     );
     assert_eq!(
@@ -380,7 +388,7 @@ fn external_actions_resolve_context_without_tabs_and_default_skips_commands() {
     let config = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let group = registry.projects[0].id;
+    let group = registry.workspace.projects[0].id;
     let document = serde_json::json!({"env":{"COMMON":"{{session.name}}","OVERRIDE":"group"},"actions":[
         {"id":"editor","name":"Editor","kind":"command","config":{"executable":"code","cwdOverride":"{{session.path}}","args":["--new-window","{{session.path}}","{{session.name}}"],"env":{"OVERRIDE":"action"}}},
         {"id":"bash","name":"Bash","kind":"terminal","config":{"executable":"bash"}}
@@ -409,8 +417,8 @@ fn external_actions_resolve_context_without_tabs_and_default_skips_commands() {
     assert_eq!(prepared.config.env["COMMON"], "A ; $(literal) {{braces}}");
     assert_eq!(prepared.config.env["OVERRIDE"], "action");
     assert_eq!(prepared.config.env["SESSION_PATH"], root.path());
-    assert_eq!(registry.sessions[0].tabs.len(), 1);
-    assert!(registry.terminals.is_empty());
+    assert_eq!(registry.workspace.sessions[0].tabs.len(), 1);
+    assert!(registry.runtime.terminals.is_empty());
     assert!(registry.prepare_external(id, "bash", &config.0).is_err());
     assert!(registry.prepare_external(id, "absent", &config.0).is_err());
     let mut only_external = document;
@@ -425,7 +433,7 @@ fn external_actions_resolve_context_without_tabs_and_default_skips_commands() {
             String::new()
         )
         .is_err());
-    assert_eq!(registry.sessions.len(), 1);
+    assert_eq!(registry.workspace.sessions.len(), 1);
 }
 
 #[test]
@@ -434,7 +442,7 @@ fn session_configuration_and_pr_association_persist_without_opening_tabs() {
     let root = Directory::new();
     let other_root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let project = registry.projects[0].id;
+    let project = registry.workspace.projects[0].id;
     let id = registry
         .create_in_project(project, "Original".into(), root.path())
         .unwrap()
@@ -454,7 +462,7 @@ fn session_configuration_and_pr_association_persist_without_opening_tabs() {
         .create_project("Other".into(), other_root.path())
         .unwrap();
     let other = next.projects.last().unwrap().id;
-    let tabs = serde_json::to_value(&registry.sessions[0].tabs).unwrap();
+    let tabs = serde_json::to_value(&registry.workspace.sessions[0].tabs).unwrap();
     registry
         .update_in_project(id, other, "Updated".into(), other_root.path())
         .unwrap();
@@ -466,14 +474,14 @@ fn session_configuration_and_pr_association_persist_without_opening_tabs() {
     registry
         .associate_session_pull_request(id, Some(association))
         .unwrap();
-    assert!(registry.terminals.is_empty());
+    assert!(registry.runtime.terminals.is_empty());
     assert_eq!(
-        serde_json::to_value(&registry.sessions[0].tabs).unwrap(),
+        serde_json::to_value(&registry.workspace.sessions[0].tabs).unwrap(),
         tabs
     );
     drop(registry);
     let mut restored = SessionRegistry::open(&data.0).unwrap();
-    let session = &restored.sessions[0];
+    let session = &restored.workspace.sessions[0];
     assert_eq!(session.name, "Updated");
     assert_eq!(session.project_id, other);
     assert_eq!(session.base_directory, other_root.path());
@@ -483,9 +491,11 @@ fn session_configuration_and_pr_association_persist_without_opening_tabs() {
         .is_err());
     restored.associate_session_pull_request(id, None).unwrap();
     drop(restored);
-    assert!(SessionRegistry::open(&data.0).unwrap().sessions[0]
-        .pull_request
-        .is_none());
+    assert!(
+        SessionRegistry::open(&data.0).unwrap().workspace.sessions[0]
+            .pull_request
+            .is_none()
+    );
     assert!(!root.0.join("missing").exists());
 }
 
@@ -494,7 +504,7 @@ fn session_tags_persist_and_invalid_replacements_preserve_existing_tags() {
     let data = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let project = registry.projects[0].id;
+    let project = registry.workspace.projects[0].id;
     let id = registry
         .create_in_project(project, "Tagged".into(), root.path())
         .unwrap()
@@ -530,7 +540,7 @@ fn session_tags_persist_and_invalid_replacements_preserve_existing_tags() {
         vec![tag("Ready", "#aabb22")]
     );
     registry.close(id, true).unwrap();
-    let archive_id = registry.archives[0].id;
+    let archive_id = registry.workspace.archives[0].id;
     drop(registry);
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     let restored = registry.restore_archive(archive_id).unwrap();
@@ -549,7 +559,7 @@ fn individual_tag_updates_preserve_siblings_and_persist() {
     let data = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let project = registry.projects[0].id;
+    let project = registry.workspace.projects[0].id;
     let id = registry
         .create_in_project(project, "Tags".into(), root.path())
         .unwrap()
@@ -594,7 +604,7 @@ fn tag_styles_priority_and_name_uniqueness_share_one_persisted_list() {
     let data = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let project = registry.projects[0].id;
+    let project = registry.workspace.projects[0].id;
     let id = registry
         .create_in_project(project, "Tags".into(), root.path())
         .unwrap()
@@ -645,7 +655,7 @@ fn on_demand_setting_and_start_intent_survive_metadata_restart_without_a_runtime
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("Deferred".into(), root.path()).unwrap();
-    let tab = registry.sessions[0].selected_tab_id.unwrap();
+    let tab = registry.workspace.sessions[0].selected_tab_id.unwrap();
     registry
         .configure_tab(
             tab,
@@ -656,8 +666,8 @@ fn on_demand_setting_and_start_intent_survive_metadata_restart_without_a_runtime
             },
         )
         .unwrap();
-    let resume = registry.sessions[0].tabs[0].resume_on_start;
-    assert!(registry.terminals.is_empty());
+    let resume = registry.workspace.sessions[0].tabs[0].resume_on_start;
+    assert!(registry.runtime.terminals.is_empty());
     drop(registry);
     let restored = SessionRegistry::open(&data.0).unwrap();
     let saved = &restored.snapshot().sessions[0].tabs[0];
@@ -665,7 +675,7 @@ fn on_demand_setting_and_start_intent_survive_metadata_restart_without_a_runtime
     assert_eq!(saved.config["loadOnDemand"], true);
     assert_eq!(saved.resume_on_start, resume);
     assert!(!saved.runtime_present);
-    assert!(restored.terminals.is_empty());
+    assert!(restored.runtime.terminals.is_empty());
 }
 
 #[test]
@@ -673,7 +683,7 @@ fn owned_tags_replace_by_key_and_close_preserves_independent_tags() {
     let data = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let project = registry.projects[0].id;
+    let project = registry.workspace.projects[0].id;
     let session_id = registry
         .create_in_project(project, "Tags".into(), root.path())
         .unwrap()
@@ -682,6 +692,7 @@ fn owned_tags_replace_by_key_and_close_preserves_independent_tags() {
     registry.create_tab(session_id).unwrap();
     registry.create_tab(session_id).unwrap();
     let tabs: Vec<_> = registry
+        .workspace
         .sessions
         .iter()
         .find(|s| s.id == session_id)
@@ -748,7 +759,7 @@ fn owned_tags_replace_by_key_and_close_preserves_independent_tags() {
         .unwrap();
     registry.delete_tab(second, true).unwrap();
     assert!(visible(&registry).is_empty());
-    let archive_id = registry.archives.last().unwrap().id;
+    let archive_id = registry.workspace.archives.last().unwrap().id;
     registry.restore_archive(archive_id).unwrap();
     assert!(visible(&registry).is_empty());
 }
@@ -759,8 +770,8 @@ fn session_description_persists_preserves_omitted_values_and_can_be_cleared() {
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     registry.create("Context".into(), root.path()).unwrap();
-    let id = registry.sessions[0].id;
-    let project = registry.sessions[0].project_id;
+    let id = registry.workspace.sessions[0].id;
+    let project = registry.workspace.sessions[0].project_id;
     let description = "Investigate rendering\nContexte 日本語";
     registry
         .update_details(
@@ -777,7 +788,7 @@ fn session_description_persists_preserves_omitted_values_and_can_be_cleared() {
         .is_err());
     drop(registry);
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    assert_eq!(registry.sessions[0].description, description);
+    assert_eq!(registry.workspace.sessions[0].description, description);
     registry
         .update_details(
             id,
@@ -789,7 +800,7 @@ fn session_description_persists_preserves_omitted_values_and_can_be_cleared() {
         .unwrap();
     drop(registry);
     assert_eq!(
-        SessionRegistry::open(&data.0).unwrap().sessions[0].description,
+        SessionRegistry::open(&data.0).unwrap().workspace.sessions[0].description,
         ""
     );
 }
@@ -801,13 +812,18 @@ fn codex_summary_keeps_each_open_tabs_state_and_ignores_shared_tag_writes() {
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
     let session = registry
-        .create_in_project(registry.projects[0].id, "Summary".into(), root.path())
+        .create_in_project(
+            registry.workspace.projects[0].id,
+            "Summary".into(),
+            root.path(),
+        )
         .unwrap()
         .selected_id
         .unwrap();
     registry.create_tab(session).unwrap();
     registry.create_tab(session).unwrap();
     let tabs: Vec<_> = registry
+        .workspace
         .sessions
         .iter_mut()
         .find(|s| s.id == session)
@@ -832,8 +848,14 @@ fn codex_summary_keeps_each_open_tabs_state_and_ignores_shared_tag_writes() {
             .into_iter()
             .find(|t| t.name == "Codex")
     };
-    registry.codex_activity.insert(first, Activity::Working);
-    registry.codex_activity.insert(second, Activity::Question);
+    registry
+        .runtime
+        .codex_activity
+        .insert(first, Activity::Working);
+    registry
+        .runtime
+        .codex_activity
+        .insert(second, Activity::Question);
     registry
         .add_session_tag(
             session,
@@ -855,10 +877,19 @@ fn codex_summary_keeps_each_open_tabs_state_and_ignores_shared_tag_writes() {
         vec![("Question", 1, "#f59e0b"), ("Working", 1, "#60a5fa")]
     );
     assert_eq!(tag.indicators[0].members.len(), 1);
-    registry.codex_activity.insert(second, Activity::Working);
+    registry
+        .runtime
+        .codex_activity
+        .insert(second, Activity::Working);
     assert_eq!(summary(&registry).unwrap().indicators[0].count, 2);
-    registry.codex_activity.insert(first, Activity::Idle);
-    registry.codex_activity.insert(second, Activity::Idle);
+    registry
+        .runtime
+        .codex_activity
+        .insert(first, Activity::Idle);
+    registry
+        .runtime
+        .codex_activity
+        .insert(second, Activity::Idle);
     let tag = summary(&registry).unwrap();
     assert_eq!(
         (
@@ -869,6 +900,7 @@ fn codex_summary_keeps_each_open_tabs_state_and_ignores_shared_tag_writes() {
         ("Idle", 2, "#22c55e")
     );
     registry
+        .workspace
         .sessions
         .iter_mut()
         .find(|s| s.id == session)
@@ -879,7 +911,7 @@ fn codex_summary_keeps_each_open_tabs_state_and_ignores_shared_tag_writes() {
         .unwrap()
         .is_open = false;
     assert_eq!(summary(&registry).unwrap().indicators[0].count, 1);
-    registry.codex_activity.remove(&second);
+    registry.runtime.codex_activity.remove(&second);
     assert!(summary(&registry).is_none());
 }
 
@@ -888,7 +920,7 @@ fn tab_notifications_are_isolated_acknowledged_on_focus_and_removed_on_close() {
     let data = Directory::new();
     let root = Directory::new();
     let mut registry = SessionRegistry::open(&data.0).unwrap();
-    let project = registry.projects[0].id;
+    let project = registry.workspace.projects[0].id;
     let session = registry
         .create_in_project(project, "Notifications".into(), root.path())
         .unwrap()
@@ -966,20 +998,30 @@ fn automated_input_waits_for_codex_startup_but_raw_shells_remain_available() {
     registry
         .create("Input gate".into(), directory.path())
         .unwrap();
-    let tab = registry.sessions[0].tabs[0].id;
-    registry.sessions[0].tabs[0].config["executable"] = serde_json::json!("bash");
+    let tab = registry.workspace.sessions[0].tabs[0].id;
+    registry.workspace.sessions[0].tabs[0].config["executable"] = serde_json::json!("bash");
     assert!(registry.ensure_agent_input_ready(tab).is_ok());
-    registry.sessions[0].tabs[0].config["executable"] = serde_json::json!("/usr/bin/ong-codex");
+    registry.workspace.sessions[0].tabs[0].config["executable"] =
+        serde_json::json!("/usr/bin/ong-codex");
     assert!(registry
         .ensure_agent_input_ready(tab)
         .unwrap_err()
         .contains("No input was written"));
-    registry.codex_activity.insert(tab, Activity::Starting);
+    registry
+        .runtime
+        .codex_activity
+        .insert(tab, Activity::Starting);
     assert!(registry.ensure_agent_input_ready(tab).is_err());
-    registry.codex_activity.insert(tab, Activity::Stopped);
+    registry
+        .runtime
+        .codex_activity
+        .insert(tab, Activity::Stopped);
     assert!(registry.ensure_agent_input_ready(tab).is_err());
-    registry.codex_activity.insert(tab, Activity::Idle);
+    registry.runtime.codex_activity.insert(tab, Activity::Idle);
     assert!(registry.ensure_agent_input_ready(tab).is_ok());
-    registry.codex_activity.insert(tab, Activity::Working);
+    registry
+        .runtime
+        .codex_activity
+        .insert(tab, Activity::Working);
     assert!(registry.ensure_agent_input_ready(tab).is_ok());
 }

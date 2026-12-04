@@ -108,6 +108,7 @@ impl SessionRegistry {
             return Err("Invalid split direction".into());
         }
         let session = self
+            .workspace
             .sessions
             .iter_mut()
             .find(|s| s.id == id)
