@@ -152,8 +152,16 @@ Use native clipboard and Ghostty paste APIs. Validate selection mutations only o
   unchanged valid configurations skip writes. Commit helpers patch live metadata
   and `last_saved` without constructing a whole-workspace snapshot for namespace
   replies. SDK authorization and cancellation discovery borrow the owning session.
-  Global defaults remain in YAML; structural and lifecycle operations retain
-  full-snapshot persistence.
+  Global defaults remain in YAML; structural operations retain full-snapshot
+  persistence.
+- Reopening/ordinary closing writes the opening, session selection/layout and
+  close-time tab tag removal in one targeted transaction, preserving definitions
+  and unrelated namespaces. Restart flags commit as one batch of changed rows.
+  If none change, a no-op `app_state` update still verifies a writable transaction
+  before cleanup, including an empty opening set. Start/Stop, natural exit and
+  Quit must not fall back to a full save. Retain the distinct explicit-stop and
+  Quit restart policies, Codex retry rules and failed-start PTY cleanup. Archive
+  finalization still uses the structural snapshot path.
 - Use transactional migrations in standard user-data SQLite; never reset a failed database. Store explicit overrides only, never inherited environment or credentials.
 - Merge inherited environment, project root `env`, then action overrides. Existing processes/configurations stay independent. Action definitions use the `actions` YAML schema; inherited plugin defaults use `plugin-settings.yaml`. Configuration lives outside project roots.
 - External commands launch explicitly, independently of tabs/PTYs. Reap bounded children, discard output and report failures. Preserve literal placeholders; shell context uses quoted reserved environment variables.

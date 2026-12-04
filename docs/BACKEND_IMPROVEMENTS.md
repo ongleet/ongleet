@@ -165,9 +165,31 @@ their own snapshots. These observations do not measure end-to-end autosave or UI
 latency. Independent SQLite audit, failed commit and concurrent revision tests
 verify preservation of unrelated owner data and PR compatibility fields.
 
-**Remaining work:** opening state and structural changes still use full-snapshot
-saves. Extend targeted persistence without losing cross-entity atomicity or the
-closure recovery guarantees.
+**Opening state and restart flags implemented on 2026-12-04:** reopening a saved
+tab inserts only its opening and updates its session selection/layout in one
+transaction. Ordinary tab close deletes that opening, clears tab-owned tags and
+updates the session selection/layout atomically, retaining the definition and
+other namespaces. In-memory metadata and the rollback baseline change only after
+commit. Archival/deletion still commits its structural changes through the full
+snapshot path.
+
+Start (including failed launch), Stop, natural exit and Quit use a transaction of
+changed restart flags rather than replacing all metadata. Explicit stop intent
+still commits before runtime cleanup. If no flags change, a no-op update of the
+application-state row acts as a write barrier, including sessions with no open
+tabs. Read-only storage therefore rejects cleanup before effects even when the
+desired flags were already saved. A failed startup commit still releases the
+new PTY, and failed close finalization retains stopped definitions for retry.
+Quit preserves live/pending launch eligibility and the existing Codex retry policy.
+
+SQLite audit tests cover affected rows, split selections, retained namespaces,
+multi-flag rollback, deferred COMMIT failures, restart and later full-save rollback.
+Real PTYs cover start/Stop/natural exit/Quit writes and failed startup cleanup.
+
+**Remaining work:** creation, archival/deletion, ordering, project collapse and
+explicit split-configuration changes retain full-snapshot transactions. Extend
+targeted persistence without losing cross-entity atomicity or the closure recovery
+guarantees.
 
 **Finding:** `MetadataStore::save` in [`storage.rs`](../src-tauri/src/storage.rs)
 deletes and reinserts projects, sessions, tab definitions, openings, and archives

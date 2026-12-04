@@ -40,8 +40,11 @@ together; live metadata and the rollback baseline are patched after commit.
 No-op selections/renames skip writes. Tab configuration and tab/session namespace
 replacements also update their owner row; session namespaces and the legacy PR
 column commit together. Namespace replies avoid full snapshot construction and
-retain revision/version/size checks. Structural and lifecycle metadata operations
-retain the full transactional snapshot path. SQLite durability and the
+retain revision/version/size checks. Opening/ordinary closing commits opening
+rows, session selection/layout and tab-owned tag cleanup atomically. Start/Stop,
+natural exit and Quit batch changed restart flags; an unchanged/empty batch still
+checks a writable transaction before cleanup. Creation, archival/deletion and
+ordering retain the full transactional snapshot path. SQLite durability and the
 single-writer lock remain unchanged.
 
 SQLite stores stable IDs, definitions, openings, selections, order, explicit

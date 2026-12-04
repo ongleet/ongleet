@@ -34,6 +34,7 @@ impl Drop for Directory {
     }
 }
 
+mod openings;
 mod persistence;
 mod projects;
 

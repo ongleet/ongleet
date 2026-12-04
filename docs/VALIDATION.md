@@ -6,6 +6,26 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-04, targeted opening/closing and restart-flag persistence passed 238
+Rust tests across all targets. Two credential tests and the manual benchmark
+remained ignored; the known legacy archive fixture was excluded (`duplicate
+column name: description`). New SQLite audit tests verify opening-only
+insert/delete, affected session/layout and tab-tag rows, and changed restart flags
+without workspace replacement. Tests cover deferred COMMIT failure, a rejected
+second flag in a batch, reopening, rollback baselines and read-only empty opening
+sets. Real PTYs exercise start, explicit Stop, natural exit and Quit, including
+release of a newly spawned PTY after a failed startup commit with restart both
+disabled and already enabled.
+
+The native Xvfb/WebKitGTK lifecycle run passed all fifteen selected CLI/GUI and
+split checks with no cleanup survivors:
+`/tmp/terminal-lifecycle-validation-j45o59hj/report.json`. Coverage includes
+background openings, selection/group preservation, confirmed closure, Quit
+cancellation, fresh-process restoration and history after restart. System
+boundaries, terminal history/reuse checks, formatting and frontend/native builds
+passed. No new end-to-end latency measurements, physical Wayland input checks or
+macOS/Windows acceptance were performed for this change.
+
 On 2026-12-04, targeted plugin configuration and tab/session namespace writes
 passed 232 Rust tests across all targets. Two credential tests and the manual
 benchmark remained ignored in that suite; the known legacy archive fixture was

@@ -1,5 +1,5 @@
-use super::{PluginTab, SessionRegistry, Snapshot, TabConfig};
-use crate::storage::MetadataUpdate;
+use super::{PluginTab, Session, SessionRegistry, Snapshot, TabConfig};
+use crate::storage::{MetadataUpdate, RestartState};
 
 impl SessionRegistry {
     #[cfg(test)]
@@ -46,13 +46,11 @@ impl SessionRegistry {
             serde_json::to_value(config).map_err(|e| e.to_string())?,
         )?;
         if !auto_start {
-            self.sessions
-                .iter_mut()
-                .flat_map(|s| &mut s.tabs)
-                .find(|t| t.id == self.next_tab_id)
-                .unwrap()
-                .resume_on_start = false;
-            return self.persist();
+            self.persist_restart_flags(vec![RestartState {
+                tab_id: self.next_tab_id,
+                resume_on_start: false,
+            }])?;
+            return Ok(self.snapshot());
         }
         Ok(snapshot)
     }
@@ -218,17 +216,25 @@ impl SessionRegistry {
 
     pub fn open_tab(&mut self, id: u64) -> Result<Snapshot, String> {
         let session = self.tab_session_mut(id)?;
-        let tab = session.tabs.iter_mut().find(|t| t.id == id).unwrap();
+        let tab = session.tabs.iter().find(|tab| tab.id == id).unwrap();
         crate::plugins::validate(&tab.kind, tab.config_version, &tab.config)?;
-        let newly_opened = !tab.is_open;
-        if !tab.is_open {
-            tab.is_open = true;
-            tab.resume_on_start = crate::plugins::has_runtime(&tab.kind);
+        if tab.is_open {
+            return Ok(self.snapshot());
         }
-        if newly_opened {
-            session.open_layout_tab(id);
-        }
-        self.persist()
+        let resume_on_start = crate::plugins::has_runtime(&tab.kind);
+        let mut opened = session.clone();
+        let tab = opened.tabs.iter_mut().find(|tab| tab.id == id).unwrap();
+        tab.is_open = true;
+        tab.resume_on_start = resume_on_start;
+        opened.open_layout_tab(id);
+        opened.normalize_layout();
+        self.persist_update(MetadataUpdate::OpenTab {
+            session_id: opened.id,
+            tab_id: id,
+            resume_on_start,
+            selected_tab_id: opened.selected_tab_id,
+            session_data: opened.plugin_data,
+        })
     }
 
     #[cfg(test)]
@@ -280,19 +286,38 @@ impl SessionRegistry {
         // Allocate the archive ID only at finalization: another session may
         // have been archived while this tab's workers were being cancelled.
         let archive = item.map(|item| self.prepare_archive(item)).transpose()?;
-        self.close_tab_state(id, confirmed)?;
+        self.cleanup_tab_runtime(id, confirmed)?;
+        let mut closed = self.tab_session_mut(id)?.clone();
+        closed.close_opening(id);
         if let Some(archive) = archive {
             self.record_archive(archive);
-            let session = self.tab_session_mut(id)?;
-            session.tabs.retain(|tab| tab.id != id);
-            for (order, tab) in session.tabs.iter_mut().enumerate() {
+            closed.tabs.retain(|tab| tab.id != id);
+            for (order, tab) in closed.tabs.iter_mut().enumerate() {
                 tab.display_order = order;
             }
+            *self.tab_session_mut(id)? = closed;
+            // Archival changes definitions and archive records together. Its
+            // structural transaction remains separate from ordinary tab close.
+            self.persist()
+        } else {
+            let tab_data = closed
+                .tabs
+                .iter()
+                .find(|tab| tab.id == id)
+                .unwrap()
+                .plugin_data
+                .clone();
+            self.persist_update(MetadataUpdate::CloseTab {
+                session_id: closed.id,
+                tab_id: id,
+                selected_tab_id: closed.selected_tab_id,
+                session_data: closed.plugin_data,
+                tab_data,
+            })
         }
-        self.persist()
     }
 
-    fn close_tab_state(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
+    fn cleanup_tab_runtime(&mut self, id: u64, confirmed: bool) -> Result<(), String> {
         self.cancel_plugin_work(id)?;
         if let Some(session) = self.terminals.get(&id) {
             self.terminate_session(session.id, confirmed)?;
@@ -301,21 +326,26 @@ impl SessionRegistry {
         self.tab_notifications.remove(&id);
         self.focused_tabs.remove(&id);
         self.completed_turns.remove(&id);
-        let session = self.tab_session_mut(id)?;
-        let index = session.tabs.iter().position(|t| t.id == id).unwrap();
-        session.tabs[index]
+        Ok(())
+    }
+}
+
+impl Session {
+    fn close_opening(&mut self, id: u64) {
+        let index = self.tabs.iter().position(|t| t.id == id).unwrap();
+        self.tabs[index]
             .plugin_data
             .remove(super::TAB_TAG_NAMESPACE);
-        session.tabs[index].is_open = false;
-        session.tabs[index].resume_on_start = false;
-        if session.selected_tab_id == Some(id) {
-            session.selected_tab_id = session.tabs[index + 1..]
+        self.tabs[index].is_open = false;
+        self.tabs[index].resume_on_start = false;
+        if self.selected_tab_id == Some(id) {
+            self.selected_tab_id = self.tabs[index + 1..]
                 .iter()
                 .find(|t| t.is_open)
-                .or_else(|| session.tabs[..index].iter().rev().find(|t| t.is_open))
+                .or_else(|| self.tabs[..index].iter().rev().find(|t| t.is_open))
                 .map(|t| t.id);
         }
-        Ok(())
+        self.normalize_layout();
     }
 }
 

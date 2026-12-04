@@ -1,4 +1,5 @@
 use super::SessionRegistry;
+use crate::storage::{MetadataUpdate, RestartState};
 use crate::terminal_session::{Attachment, Launch, Output, Status, TerminalSession};
 use tauri::ipc::Channel;
 
@@ -155,25 +156,19 @@ impl SessionRegistry {
             Err(error) => {
                 // A failed spawn is not an explicit stop. Record this start
                 // request so a later application launch can retry it.
-                self.tab_session_mut(tab_id)?
-                    .tabs
-                    .iter_mut()
-                    .find(|t| t.id == tab_id)
-                    .unwrap()
-                    .resume_on_start = true;
-                self.persist()?;
+                self.persist_restart_flags(vec![RestartState {
+                    tab_id,
+                    resume_on_start: true,
+                }])?;
                 return Err(error);
             }
         };
         session.previous_history = previous_history;
         self.terminals.insert(tab_id, session);
-        self.tab_session_mut(tab_id)?
-            .tabs
-            .iter_mut()
-            .find(|t| t.id == tab_id)
-            .unwrap()
-            .resume_on_start = true;
-        if let Err(error) = self.persist() {
+        if let Err(error) = self.persist_restart_flags(vec![RestartState {
+            tab_id,
+            resume_on_start: true,
+        }]) {
             let mut session = self.terminals.remove(&tab_id).unwrap();
             let _ = session.close();
             return Err(error);
@@ -222,17 +217,14 @@ impl SessionRegistry {
                 }
             }
         }
-        for tab in tabs {
-            self.tab_session_mut(*tab)?
-                .tabs
-                .iter_mut()
-                .find(|t| t.id == *tab)
-                .unwrap()
-                .resume_on_start = false;
-        }
-        // Even an already-stopped definition needs a writable metadata store
-        // before cancelling attachments/jobs or running an archive hook.
-        self.persist()?;
+        self.persist_restart_flags(
+            tabs.iter()
+                .map(|tab_id| RestartState {
+                    tab_id: *tab_id,
+                    resume_on_start: false,
+                })
+                .collect(),
+        )?;
         Ok(())
     }
 
@@ -262,14 +254,16 @@ impl SessionRegistry {
         }
         if matches!(status, Status::Exited { .. }) {
             let tab = self
-                .tab_session_mut(tab_id)?
+                .tab_session(tab_id)?
                 .tabs
-                .iter_mut()
-                .find(|t| t.id == tab_id)
+                .iter()
+                .find(|tab| tab.id == tab_id)
                 .unwrap();
             if tab.resume_on_start && !retry_codex_on_start(tab, &status) {
-                tab.resume_on_start = false;
-                self.persist()?;
+                self.persist_restart_flags(vec![RestartState {
+                    tab_id,
+                    resume_on_start: false,
+                }])?;
             }
         }
         if matches!(status, Status::Exited { .. })
@@ -282,6 +276,39 @@ impl SessionRegistry {
                 .insert(tab_id, crate::codex::Activity::Stopped);
         }
         Ok(status)
+    }
+
+    /// Commit opening flag changes before publishing them. Even an empty change
+    /// set needs a writable transaction before irreversible cleanup can proceed.
+    pub(super) fn persist_restart_flags(&mut self, flags: Vec<RestartState>) -> Result<(), String> {
+        let mut changed = Vec::new();
+        for flag in flags {
+            let tab = self
+                .tab_session_mut(flag.tab_id)?
+                .tabs
+                .iter()
+                .find(|tab| tab.id == flag.tab_id)
+                .unwrap();
+            if !tab.is_open {
+                if flag.resume_on_start {
+                    return Err("Open this tab definition before starting it".into());
+                }
+                continue;
+            }
+            let different = tab.resume_on_start != flag.resume_on_start;
+            let saved = self.last_saved.as_ref().and_then(|metadata| {
+                metadata
+                    .snapshot
+                    .sessions
+                    .iter()
+                    .flat_map(|session| &session.tabs)
+                    .find(|tab| tab.id == flag.tab_id)
+            });
+            if different || saved.is_some_and(|tab| tab.resume_on_start != flag.resume_on_start) {
+                changed.push(flag);
+            }
+        }
+        self.commit_metadata_update(MetadataUpdate::RestartFlags(changed))
     }
 
     pub(super) fn preflight_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
@@ -302,25 +329,31 @@ impl SessionRegistry {
         self.preflight_shutdown(confirmed)?;
         // Persist the last running set before killing processes for app exit.
         // Explicit Stop and tab close clear the flag through their own paths.
-        let mut exited = Vec::new();
-        for (tab, session) in &mut self.terminals {
-            let status = session.status()?;
-            if matches!(status, Status::Exited { .. }) {
-                exited.push((*tab, status));
-            }
-        }
-        for (id, status) in exited {
+        let mut flags: Vec<_> = self
+            .sessions
+            .iter()
+            .flat_map(|session| session.tabs.iter())
+            .filter(|tab| tab.is_open)
+            .map(|tab| RestartState {
+                tab_id: tab.id,
+                resume_on_start: tab.resume_on_start,
+            })
+            .collect();
+        for (tab_id, terminal) in &mut self.terminals {
+            let status = terminal.status()?;
             let tab = self
-                .tab_session_mut(id)?
-                .tabs
-                .iter_mut()
-                .find(|t| t.id == id)
+                .sessions
+                .iter()
+                .flat_map(|session| &session.tabs)
+                .find(|tab| tab.id == *tab_id)
                 .unwrap();
-            if !retry_codex_on_start(tab, &status) {
-                tab.resume_on_start = false;
+            if matches!(status, Status::Exited { .. }) && !retry_codex_on_start(tab, &status) {
+                if let Some(flag) = flags.iter_mut().find(|flag| flag.tab_id == *tab_id) {
+                    flag.resume_on_start = false;
+                }
             }
         }
-        self.persist()?;
+        self.persist_restart_flags(flags)?;
         Ok(())
     }
 

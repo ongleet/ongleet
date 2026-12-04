@@ -15,7 +15,7 @@ mod updates;
 use models::*;
 use schema::*;
 use std::{fs, path::Path};
-pub(crate) use updates::MetadataUpdate;
+pub(crate) use updates::{MetadataUpdate, RestartState};
 
 #[derive(Clone)]
 pub struct Metadata {
