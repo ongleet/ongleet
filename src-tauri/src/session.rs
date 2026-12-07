@@ -681,7 +681,7 @@ pub(crate) fn agent_summary(tabs: &[PluginTab], claude: bool) -> Option<SessionT
     })
     .collect();
     (!indicators.is_empty()).then(|| SessionTag {
-        name: if claude { "Claude Code" } else { "Codex" }.into(),
+        name: if claude { "Claude" } else { "Codex" }.into(),
         background: None,
         dot: None,
         priority: 100,

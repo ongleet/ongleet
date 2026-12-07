@@ -1053,7 +1053,7 @@ fn mixed_provider_activity_uses_independent_sidebar_groups() {
     let snapshot = registry.snapshot();
     let tags = &snapshot.sessions[0].tags;
     let codex_tag = tags.iter().find(|tag| tag.name == "Codex").unwrap();
-    let claude_tag = tags.iter().find(|tag| tag.name == "Claude Code").unwrap();
+    let claude_tag = tags.iter().find(|tag| tag.name == "Claude").unwrap();
     assert_eq!(codex_tag.indicators.len(), 1);
     assert_eq!(codex_tag.indicators[0].label, "Working");
     assert_eq!(codex_tag.indicators[0].count, 1);
@@ -1064,5 +1064,5 @@ fn mixed_provider_activity_uses_independent_sidebar_groups() {
     assert!(registry.snapshot().sessions[0]
         .tags
         .iter()
-        .all(|tag| tag.name != "Claude Code"));
+        .all(|tag| tag.name != "Claude"));
 }

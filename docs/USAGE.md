@@ -382,7 +382,7 @@ conversation. Five rapid exits stop retries. Close the tab to stop the superviso
 conversation on the first attempt, and `--` before forwarded Claude options.
 Explicit `--session-id ID --tab-id ID` also permits standalone use.
 
-The **Claude Code** sidebar indicator tracks Working, Question (`AskUserQuestion`),
+The **Claude** sidebar indicator tracks Working, Question (`AskUserQuestion`),
 Approval, Idle and Stopped independently of Codex. `SessionStart` enables queued
 input after setup; until then CLI/SDK submissions are rejected without writing.
 Failed tools release their matching waits. API failures and idle notifications

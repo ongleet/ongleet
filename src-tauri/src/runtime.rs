@@ -119,6 +119,7 @@ impl RuntimeState {
             session.tags.retain(|tag| {
                 !tag.name.eq_ignore_ascii_case("Codex")
                     && !tag.name.eq_ignore_ascii_case("Claude Code")
+                    && !tag.name.eq_ignore_ascii_case("Claude")
             });
             if let Some(tag) = crate::session::codex_summary(&session.tabs) {
                 session.tags.push(tag);

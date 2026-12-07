@@ -21,7 +21,7 @@ parser.add_argument('--cli', required=True)
 parser.add_argument('--driver', required=True)
 args = parser.parse_args()
 claude = args.provider == "claude"
-agent_name = "Claude Code" if claude else "Codex"
+agent_name = "Claude" if claude else "Codex"
 spec = importlib.util.spec_from_file_location('native', ROOT / 'scripts/check-native.py')
 native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
