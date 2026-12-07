@@ -1025,3 +1025,44 @@ fn automated_input_waits_for_codex_startup_but_raw_shells_remain_available() {
         .insert(tab, Activity::Working);
     assert!(registry.ensure_agent_input_ready(tab).is_ok());
 }
+
+#[test]
+fn mixed_provider_activity_uses_independent_sidebar_groups() {
+    use crate::codex::Activity;
+    let mut registry = SessionRegistry::default();
+    let root = Directory::new();
+    registry.create("Mixed agents".into(), root.path()).unwrap();
+    let session = registry.workspace.sessions[0].id;
+    registry.create_tab(session).unwrap();
+    let tabs = &mut registry.workspace.sessions[0].tabs;
+    tabs[0].config["executable"] = serde_json::json!("ong-codex");
+    tabs[1].config["executable"] = serde_json::json!("ong-claude");
+    for tab in tabs.iter_mut() {
+        tab.resume_on_start = true;
+    }
+    let codex = tabs[0].id;
+    let claude = tabs[1].id;
+    registry
+        .runtime
+        .codex_activity
+        .insert(codex, Activity::Working);
+    registry
+        .runtime
+        .codex_activity
+        .insert(claude, Activity::Question);
+    let snapshot = registry.snapshot();
+    let tags = &snapshot.sessions[0].tags;
+    let codex_tag = tags.iter().find(|tag| tag.name == "Codex").unwrap();
+    let claude_tag = tags.iter().find(|tag| tag.name == "Claude Code").unwrap();
+    assert_eq!(codex_tag.indicators.len(), 1);
+    assert_eq!(codex_tag.indicators[0].label, "Working");
+    assert_eq!(codex_tag.indicators[0].count, 1);
+    assert_eq!(claude_tag.indicators.len(), 1);
+    assert_eq!(claude_tag.indicators[0].label, "Question");
+    assert_eq!(claude_tag.indicators[0].count, 1);
+    registry.workspace.sessions[0].tabs[1].is_open = false;
+    assert!(registry.snapshot().sessions[0]
+        .tags
+        .iter()
+        .all(|tag| tag.name != "Claude Code"));
+}

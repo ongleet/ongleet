@@ -6,6 +6,31 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-07, `ong-claude` passed the shared wrapper subprocess suite for
+per-tab resume/fresh isolation, changed IDs, stale side hooks, literal arguments,
+exit codes, signal exits and bounded retries. The Codex subprocess suite passed
+unchanged behavior. All Rust targets passed outside the restricted sandbox with
+three existing ignored tests and the known legacy archive fixture excluded
+(`restores_legacy_codex_archive_with_new_wrapper_and_original_association`).
+The sandbox run failed PTY tests with `Operation not permitted`; those failures
+were resolved by running the same suite with the required native permissions.
+
+Four isolated Xvfb/WebKitGTK activity checks passed for each provider, using
+fixture CLIs and actual contained PTYs, hooks and control sockets. They cover
+startup input rejection/readiness, simultaneous question/work/approval counts,
+automatic restart, stale-hook rejection, reload and close/exit cleanup. Reports:
+`/tmp/ong-codex-activity-j_rqm8rj/report.json` (Claude),
+`/tmp/ong-codex-activity-rw5nqz4a/report.json` (Codex); neither left survivors.
+The first native attempt used normal assets and stopped at the missing SDK test
+bridge; both complete runs used the required `native-validation` assets.
+
+Installed Claude Code 2.1.337 accepted the wrapper's flags and started in a real
+PTY with isolated configuration, without a submitted prompt. Startup then failed
+to reach `api.anthropic.com` (`EAI_AGAIN`) in the sandbox. Authenticated real-model
+hook delivery, persisted Claude transcript resume, interruption timing and
+macOS/Windows remain unverified. The implementation uses invocation-local hooks;
+no user/project Claude configuration files were changed.
+
 On 2026-12-04, targeted opening/closing and restart-flag persistence passed 238
 Rust tests across all targets. Two credential tests and the manual benchmark
 remained ignored; the known legacy archive fixture was excluded (`duplicate

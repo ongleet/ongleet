@@ -354,6 +354,48 @@ One shared watchdog per Ongleet instance cleans up each terminal's cgroup after 
 
 The control socket is mode 0600 under `/run/user/<uid>` (required owner-only), validates peer UID on both ends, and accepts versioned bounded JSON requests. Ubuntu packaging provides the desktop launcher; launching the same executable already performs activation.
 
+## Claude Code conversation restoration
+
+Install Claude Code so `claude` is on PATH, then configure a terminal action:
+
+```yaml
+actions:
+  - id: claude
+    name: Claude Code
+    kind: terminal
+    config:
+      executable: ong-claude
+      args: []
+```
+
+`ong-claude` is the Claude Code counterpart of `ong-codex`. It records the
+conversation ID through invocation-local hooks and resumes that exact conversation
+with `--resume` when the tab starts again. Separate tabs keep separate mappings in
+`claude-sessions/`, including across archives. It appends Ongleet CLI/context
+instructions using `--append-system-prompt`, preserving the user's initial prompt.
+The wrapper does not edit Claude settings files or bypass Claude permissions.
+Hook behavior follows the [Claude Code hooks reference](https://code.claude.com/docs/en/hooks).
+
+The shared supervisor restarts Claude two seconds after exit, resuming the saved
+conversation. Five rapid exits stop retries. Close the tab to stop the supervisor;
+`--no-restart` runs once and preserves the exit code. Use `--fresh` to start a new
+conversation on the first attempt, and `--` before forwarded Claude options.
+Explicit `--session-id ID --tab-id ID` also permits standalone use.
+
+The **Claude Code** sidebar indicator tracks Working, Question (`AskUserQuestion`),
+Approval, Idle and Stopped independently of Codex. `SessionStart` enables queued
+input after setup; until then CLI/SDK submissions are rejected without writing.
+Failed tools release their matching waits. API failures and idle notifications
+clear activity without incrementing completed-response notifications. Claude does
+not provide Codex's interrupt hook: an interrupted turn may remain Working until
+an idle notification or the next lifecycle event. Disabling hooks in Claude also
+disables restoration/activity recording. Native tests with a fixture CLI verify
+the integration; real Claude model requests need separate acceptance.
+
+Build the standalone helper with
+`mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --offline --bin ong-claude`.
+Like `ong-codex`, it needs a running Ongleet instance for application CLI operations.
+
 ## External actions
 
 In **Edit project → Actions**, choose **External command** as the action type. Use the **Actions** button beside **New tab** to launch it. New tab lists terminal actions only, and new sessions automatically start the first terminal action even when external actions precede it. A project needs a terminal action to create a session.

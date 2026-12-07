@@ -643,7 +643,17 @@ pub struct TagIndicator {
     pub members: Vec<String>,
 }
 
+pub(crate) fn is_claude_tab(tab: &PluginTab) -> bool {
+    tab.config["executable"]
+        .as_str()
+        .and_then(|value| std::path::Path::new(value).file_name())
+        .is_some_and(|name| name == "ong-claude" || name == "ong-claude.exe")
+}
+
 pub(crate) fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
+    agent_summary(tabs, false)
+}
+pub(crate) fn agent_summary(tabs: &[PluginTab], claude: bool) -> Option<SessionTag> {
     use crate::codex::Activity;
     let indicators: Vec<_> = [
         (Activity::Question, "Question", "#f59e0b"),
@@ -657,7 +667,9 @@ pub(crate) fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
     .filter_map(|(state, label, color)| {
         let members: Vec<_> = tabs
             .iter()
-            .filter(|tab| tab.is_open && tab.codex_activity == Some(state))
+            .filter(|tab| {
+                tab.is_open && is_claude_tab(tab) == claude && tab.codex_activity == Some(state)
+            })
             .map(|tab| tab.name.clone())
             .collect();
         (!members.is_empty()).then(|| TagIndicator {
@@ -669,7 +681,7 @@ pub(crate) fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
     })
     .collect();
     (!indicators.is_empty()).then(|| SessionTag {
-        name: "Codex".into(),
+        name: if claude { "Claude Code" } else { "Codex" }.into(),
         background: None,
         dot: None,
         priority: 100,
@@ -894,7 +906,12 @@ impl SessionRegistry {
             .get("executable")
             .and_then(|value| value.as_str())
             .and_then(|value| std::path::Path::new(value).file_name())
-            .is_some_and(|name| name == "ong-codex" || name == "ong-codex.exe");
+            .is_some_and(|name| {
+                name == "ong-codex"
+                    || name == "ong-codex.exe"
+                    || name == "ong-claude"
+                    || name == "ong-claude.exe"
+            });
         Ok(wrapper || self.runtime.codex_activity.contains_key(&tab_id))
     }
 
@@ -904,7 +921,7 @@ impl SessionRegistry {
             Some(crate::codex::Activity::Starting | crate::codex::Activity::Stopped)
         ) || (self.is_codex_tab(tab_id)? && !self.runtime.codex_activity.contains_key(&tab_id))
         {
-            return Err("Codex input is unavailable. Wait for startup and complete directory trust or other setup prompts in this tab, then retry. No input was written.".into());
+            return Err("Agent input is unavailable. Wait for startup and complete directory trust or other setup prompts in this tab, then retry. No input was written.".into());
         }
         Ok(())
     }
@@ -949,12 +966,23 @@ impl SessionRegistry {
             .data_directory
             .as_ref()
             .ok_or("Application data is unavailable")?;
-        if let Some(activity) = crate::codex::activity_for_launch(data, session_id, tab_id, launch)?
+        let provider = if session
+            .tabs
+            .iter()
+            .find(|t| t.id == tab_id)
+            .is_some_and(is_claude_tab)
+        {
+            crate::codex::Provider::Claude
+        } else {
+            crate::codex::Provider::Codex
+        };
+        if let Some(activity) =
+            crate::codex::activity_for_provider(data, session_id, tab_id, launch, provider)?
         {
             self.runtime.codex_activity.insert(tab_id, activity);
-            if let Some(count) =
-                crate::codex::completed_turns_for_launch(data, session_id, tab_id, launch)?
-            {
+            if let Some(count) = crate::codex::completed_turns_for_provider(
+                data, session_id, tab_id, launch, provider,
+            )? {
                 let previous = self
                     .runtime
                     .completed_turns

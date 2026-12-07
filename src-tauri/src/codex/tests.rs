@@ -533,3 +533,141 @@ fn input_readiness_is_launch_scoped_and_cannot_clear_active_work() {
     assert_eq!(read_state(&path).unwrap().activity, Activity::Working);
     assert_eq!(read_state(&path).unwrap().completed_turns, 0);
 }
+
+#[test]
+fn claude_hooks_track_readiness_questions_failures_and_notifications() {
+    let fixture = Fixture::new();
+    let path = fixture.path();
+    let system = crate::system::services();
+    let state = begin(&system, &path, false).unwrap();
+    let emit = |name: &str, fields: serde_json::Value| {
+        let mut event = serde_json::json!({"session_id":"claude-main", "hook_event_name":name});
+        event
+            .as_object_mut()
+            .unwrap()
+            .extend(fields.as_object().unwrap().clone());
+        record_for(
+            &system,
+            &path,
+            &state.launch,
+            event.to_string().as_bytes(),
+            Provider::Claude,
+            |_| {},
+        )
+        .unwrap();
+        read_state(&path).unwrap()
+    };
+    assert_eq!(
+        emit("SessionStart", serde_json::json!({"source":"startup"})).activity,
+        Activity::Idle
+    );
+    emit("UserPromptSubmit", serde_json::json!({}));
+    assert_eq!(
+        emit(
+            "PreToolUse",
+            serde_json::json!({"tool_name":"AskUserQuestion", "tool_use_id":"question"})
+        )
+        .activity,
+        Activity::Question
+    );
+    let ignored = emit("Stop", serde_json::json!({"agent_id":"child"}));
+    assert_eq!(ignored.activity, Activity::Question);
+    assert_eq!(ignored.completed_turns, 0);
+    assert_eq!(
+        emit(
+            "PostToolUseFailure",
+            serde_json::json!({"tool_name":"AskUserQuestion", "tool_use_id":"question"})
+        )
+        .activity,
+        Activity::Working
+    );
+    emit("PermissionRequest", serde_json::json!({"tool_name":"Bash"}));
+    assert_eq!(
+        emit(
+            "PostToolUseFailure",
+            serde_json::json!({"tool_name":"Bash", "tool_use_id":"bash"})
+        )
+        .activity,
+        Activity::Working
+    );
+    let failed = emit("StopFailure", serde_json::json!({}));
+    assert_eq!(failed.activity, Activity::Idle);
+    assert_eq!(failed.completed_turns, 0);
+    emit("UserPromptSubmit", serde_json::json!({}));
+    emit(
+        "PreToolUse",
+        serde_json::json!({"tool_name":"AskUserQuestion", "tool_use_id":"abandoned"}),
+    );
+    // Claude events do not carry Codex turn IDs. A new prompt must clear waits.
+    assert_eq!(
+        emit("UserPromptSubmit", serde_json::json!({})).activity,
+        Activity::Working
+    );
+    let idle = emit(
+        "Notification",
+        serde_json::json!({"notification_type":"idle_prompt"}),
+    );
+    assert_eq!(idle.activity, Activity::Idle);
+    assert_eq!(idle.completed_turns, 0);
+    emit("UserPromptSubmit", serde_json::json!({}));
+    assert_eq!(emit("Stop", serde_json::json!({})).completed_turns, 1);
+    assert_eq!(emit("Stop", serde_json::json!({})).completed_turns, 1);
+}
+
+#[test]
+fn provider_readers_do_not_mix_conversations_for_the_same_tab() {
+    let fixture = Fixture::new();
+    let system = crate::system::services();
+    for (provider, id) in [
+        (Provider::Codex, "codex-id"),
+        (Provider::Claude, "claude-id"),
+    ] {
+        let directory = fixture.0.join(provider.mapping_directory()).join("1");
+        system.files.private_directory(&directory, true).unwrap();
+        let path = directory.join("2.json");
+        let state = begin(&system, &path, false).unwrap();
+        let event = serde_json::json!({"session_id":id,"hook_event_name":"SessionStart"});
+        record_for(
+            &system,
+            &path,
+            &state.launch,
+            event.to_string().as_bytes(),
+            provider,
+            |_| {},
+        )
+        .unwrap();
+        let activity = activity_for_provider(&fixture.0, 1, 2, &state.launch, provider).unwrap();
+        assert_eq!(activity, Some(Activity::Idle));
+        let other = if provider == Provider::Codex {
+            Provider::Claude
+        } else {
+            Provider::Codex
+        };
+        assert_eq!(
+            activity_for_provider(&fixture.0, 1, 2, &state.launch, other).unwrap(),
+            None
+        );
+        assert_eq!(read_state(&path).unwrap().conversation.as_deref(), Some(id));
+    }
+}
+
+#[test]
+fn resumed_claude_session_start_releases_startup_gate() {
+    for provider in [Provider::Codex, Provider::Claude] {
+        let mut state = State {
+            conversation: Some("conversation".into()),
+            activity: Activity::Starting,
+            ..State::default()
+        };
+        let event = hook("SessionStart", "", "", "");
+        apply_event_for(&mut state, &event, provider).unwrap();
+        assert_eq!(
+            state.activity,
+            if provider == Provider::Claude {
+                Activity::Idle
+            } else {
+                Activity::Starting
+            }
+        );
+    }
+}

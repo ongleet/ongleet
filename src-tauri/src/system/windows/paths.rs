@@ -24,7 +24,13 @@ impl Image {
                 Some(super::files::identity(&current).map_err(|e| e.to_string())?),
             )];
             entries.extend(
-                ["ongleet-gui.exe", "ongleet.exe", "ong-codex.exe"].map(|name| {
+                [
+                    "ongleet-gui.exe",
+                    "ongleet.exe",
+                    "ong-codex.exe",
+                    "ong-claude.exe",
+                ]
+                .map(|name| {
                     let path = directory.join(name);
                     let identity = super::files::identity(&path).ok();
                     (path, identity)
@@ -163,7 +169,7 @@ impl SystemPaths for super::Windows {
         self.image.verified()
     }
     fn sibling_executable(&self, name: &str) -> Result<PathBuf, String> {
-        if !matches!(name, "ongleet-gui" | "ongleet" | "ong-codex") {
+        if !matches!(name, "ongleet-gui" | "ongleet" | "ong-codex" | "ong-claude") {
             return Err("Unknown bundled executable".into());
         }
         Ok(self

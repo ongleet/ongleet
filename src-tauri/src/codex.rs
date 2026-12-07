@@ -1,4 +1,4 @@
-//! Opt-in Codex conversation restoration. No daemon or global Codex config edits.
+//! Opt-in Codex and Claude Code restoration with a shared contained supervisor.
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -8,6 +8,34 @@ use std::{
 
 pub const WRAPPER_FLAG: &str = "--internal-codex-wrapper";
 const RECORD_FLAG: &str = "--internal-codex-record";
+pub const CLAUDE_WRAPPER_FLAG: &str = "--internal-claude-wrapper";
+const CLAUDE_RECORD_FLAG: &str = "--internal-claude-record";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Provider {
+    Codex,
+    Claude,
+}
+impl Provider {
+    pub fn mapping_directory(self) -> &'static str {
+        match self {
+            Self::Codex => "codex-sessions",
+            Self::Claude => "claude-sessions",
+        }
+    }
+    fn name(self) -> &'static str {
+        match self {
+            Self::Codex => "Codex",
+            Self::Claude => "Claude Code",
+        }
+    }
+    fn record_flag(self) -> &'static str {
+        match self {
+            Self::Codex => RECORD_FLAG,
+            Self::Claude => CLAUDE_RECORD_FLAG,
+        }
+    }
+}
 const LIMIT: u64 = 64 * 1024;
 
 #[derive(Deserialize, Serialize, Default)]
@@ -138,21 +166,22 @@ fn begin(
     })
 }
 
-fn record(
-    system: &crate::system::SystemServices,
-    path: &Path,
-    launch: &str,
-    input: impl Read,
-) -> Result<(), String> {
-    record_with(system, path, launch, input, |launch| {
-        report_activity(system, launch)
-    })
-}
+#[cfg(test)]
 fn record_with(
     system: &crate::system::SystemServices,
     path: &Path,
     launch: &str,
     input: impl Read,
+    notify: impl Fn(&str),
+) -> Result<(), String> {
+    record_for(system, path, launch, input, Provider::Codex, notify)
+}
+fn record_for(
+    system: &crate::system::SystemServices,
+    path: &Path,
+    launch: &str,
+    input: impl Read,
+    provider: Provider,
     notify: impl Fn(&str),
 ) -> Result<(), String> {
     // Deserialize directly from the pipe: serde skips unknown fields without
@@ -168,7 +197,7 @@ fn record_with(
         if state.launch != launch || event.agent_id.is_some() {
             return Ok(false);
         }
-        if !apply_event(&mut state, &event)? {
+        if !apply_event_for(&mut state, &event, provider)? {
             return Ok(false);
         }
         write_state(system, path, &state)?;
@@ -203,6 +232,7 @@ struct HookEvent {
     tool_name: Option<String>,
     tool_use_id: Option<String>,
     source: Option<String>,
+    notification_type: Option<String>,
 }
 
 // A launch marker in the PTY stream associates the first Codex idle status
@@ -241,17 +271,34 @@ fn tool_wait_key(event: &HookEvent) -> Option<String> {
     })
 }
 
+#[cfg(test)]
 fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
-    let name = event.hook_event_name.as_str();
+    apply_event_for(state, event, Provider::Codex)
+}
+fn apply_event_for(
+    state: &mut State,
+    event: &HookEvent,
+    provider: Provider,
+) -> Result<bool, String> {
+    let name = if provider == Provider::Claude && event.hook_event_name == "Notification" {
+        if event.notification_type.as_deref() != Some("idle_prompt") {
+            return Ok(false);
+        }
+        "Interrupt"
+    } else {
+        event.hook_event_name.as_str()
+    };
     if !matches!(
         name,
         "SessionStart"
             | "UserPromptSubmit"
             | "PreToolUse"
             | "PostToolUse"
+            | "PostToolUseFailure"
             | "PermissionRequest"
             | "Stop"
             | "Interrupt"
+            | "StopFailure"
             | "SessionEnd"
     ) {
         return Err("Unsupported Codex hook event".into());
@@ -278,12 +325,16 @@ fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
     {
         return Ok(false);
     }
-    if matches!(name, "PreToolUse" | "PostToolUse" | "PermissionRequest") && !state.active_turn {
+    if matches!(
+        name,
+        "PreToolUse" | "PostToolUse" | "PostToolUseFailure" | "PermissionRequest"
+    ) && !state.active_turn
+    {
         return Ok(false);
     }
     if name == "UserPromptSubmit" {
         state.active_turn = true;
-        if state.turn != event.turn_id {
+        if provider == Provider::Claude || state.turn != event.turn_id {
             state.pending_questions.clear();
             state.pending_approvals.clear();
         }
@@ -294,12 +345,21 @@ fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
     match name {
         "SessionStart" => {
             state.conversation = Some(event.session_id.clone());
+            // Claude has no Codex idle OSC handshake; SessionStart follows trust setup.
+            if provider == Provider::Claude && state.activity == Activity::Starting {
+                state.activity = Activity::Idle;
+            }
         }
         "UserPromptSubmit" => {
             state.conversation = Some(event.session_id.clone());
             state.activity = Activity::Working;
         }
-        "PreToolUse" if event.tool_name.as_deref() == Some("request_user_input") => {
+        "PreToolUse"
+            if matches!(
+                event.tool_name.as_deref(),
+                Some("request_user_input" | "AskUserQuestion")
+            ) =>
+        {
             if let Some(key) = tool_wait_key(event) {
                 state.pending_questions.insert(key);
             }
@@ -311,7 +371,7 @@ fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
                 state.pending_approvals.insert(key);
             }
         }
-        "PostToolUse" => {
+        "PostToolUse" | "PostToolUseFailure" => {
             if let Some(id) = &event.tool_use_id {
                 state.pending_questions.remove(id);
                 state.pending_approvals.remove(id);
@@ -323,7 +383,7 @@ fn apply_event(state: &mut State, event: &HookEvent) -> Result<bool, String> {
             }
             state.activity = Activity::Working;
         }
-        "Stop" | "Interrupt" | "SessionEnd" => {
+        "Stop" | "Interrupt" | "StopFailure" | "SessionEnd" => {
             if name == "Stop" && state.active_turn {
                 state.completed_turns = state.completed_turns.saturating_add(1);
             }
@@ -354,9 +414,19 @@ pub fn activity_for_launch(
     tab: u64,
     launch: &str,
 ) -> Result<Option<Activity>, String> {
+    activity_for_provider(data, session, tab, launch, Provider::Codex)
+}
+
+pub fn activity_for_provider(
+    data: &Path,
+    session: u64,
+    tab: u64,
+    launch: &str,
+    provider: Provider,
+) -> Result<Option<Activity>, String> {
     let state = read_state(
         &data
-            .join("codex-sessions")
+            .join(provider.mapping_directory())
             .join(session.to_string())
             .join(format!("{tab}.json")),
     )?;
@@ -370,9 +440,19 @@ pub fn completed_turns_for_launch(
     tab: u64,
     launch: &str,
 ) -> Result<Option<u64>, String> {
+    completed_turns_for_provider(data, session, tab, launch, Provider::Codex)
+}
+
+pub fn completed_turns_for_provider(
+    data: &Path,
+    session: u64,
+    tab: u64,
+    launch: &str,
+    provider: Provider,
+) -> Result<Option<u64>, String> {
     let state = read_state(
         &data
-            .join("codex-sessions")
+            .join(provider.mapping_directory())
             .join(session.to_string())
             .join(format!("{tab}.json")),
     )?;
@@ -446,7 +526,10 @@ fn required(name: &str) -> Result<String, String> {
         .map_err(|_| format!("{name} is required; launch ong-codex from a configured terminal tab"))
 }
 
-fn session_path(system: &crate::system::SystemServices) -> Result<PathBuf, String> {
+fn session_path_for(
+    system: &crate::system::SystemServices,
+    provider: Provider,
+) -> Result<PathBuf, String> {
     let data = PathBuf::from(required("ONGLEET_CODEX_DATA")?);
     if !data.is_absolute() {
         return Err("Codex data directory must be absolute".into());
@@ -459,7 +542,7 @@ fn session_path(system: &crate::system::SystemServices) -> Result<PathBuf, Strin
             .ok_or_else(|| format!("{key} must be a positive integer"))
     };
     let directory = data
-        .join("codex-sessions")
+        .join(provider.mapping_directory())
         .join(id("ONGLEET_SESSION_ID")?.to_string());
     system
         .files
@@ -518,12 +601,60 @@ fn codex_args(state: &State, command: &str, extra: &[String]) -> Vec<String> {
     args
 }
 
+fn claude_args(state: &State, command: &str, extra: &[String]) -> Vec<String> {
+    let mut hooks = serde_json::Map::new();
+    for event in [
+        "SessionStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PermissionRequest",
+        "Stop",
+        "StopFailure",
+        "Notification",
+        "SessionEnd",
+    ] {
+        let matcher = if event == "PreToolUse" {
+            "AskUserQuestion"
+        } else if event == "Notification" {
+            "idle_prompt"
+        } else {
+            "*"
+        };
+        hooks.insert(
+            event.into(),
+            serde_json::json!([{
+                "matcher": matcher,
+                "hooks": [{"type": "command", "command": command, "timeout": 5}]
+            }]),
+        );
+    }
+    let context = ONGLEET_INSTRUCTIONS
+        .replace("ong-codex", "ong-claude")
+        .replace("Codex", "Claude Code");
+    let mut args = vec![
+        "--settings".into(),
+        serde_json::json!({"hooks": hooks}).to_string(),
+        "--append-system-prompt".into(),
+        context,
+    ];
+    if let Some(id) = &state.conversation {
+        args.extend(["--resume".into(), id.clone()]);
+    }
+    args.extend_from_slice(extra);
+    args
+}
+
 pub fn run_if_requested(system: &crate::system::SystemServices) -> bool {
     let mut args = std::env::args().skip(1);
     let Some(flag) = args.next() else {
         return false;
     };
-    if flag != WRAPPER_FLAG && flag != RECORD_FLAG {
+    if !matches!(
+        flag.as_str(),
+        WRAPPER_FLAG | RECORD_FLAG | CLAUDE_WRAPPER_FLAG | CLAUDE_RECORD_FLAG
+    ) {
         return false;
     }
     run(system, &flag, args.collect());
@@ -552,19 +683,31 @@ fn log_hook_error(system: &crate::system::SystemServices, error: &str) -> std::i
 }
 
 pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>) {
+    let provider = if matches!(flag, CLAUDE_WRAPPER_FLAG | CLAUDE_RECORD_FLAG) {
+        Provider::Claude
+    } else {
+        Provider::Codex
+    };
+    let name = provider.name();
     let result = (|| {
         let mut extra = args;
         if extra.first().is_some_and(|a| a == "--help" || a == "-h") {
+            if provider == Provider::Claude {
+                println!("ong-claude [--session-id ID --tab-id ID] [--fresh] [--no-restart] [-- CLAUDE_OPTIONS...]\nResume this tab's saved Claude Code conversation, or start one if absent.\nAutomatically restart after exit; close the tab to stop. --no-restart runs once.\nHooks and Ongleet context apply only to this invocation; normal Claude permissions remain enabled.");
+                return Ok(());
+            }
             println!("ong-codex [--session-id ID --tab-id ID] [--fresh] [--no-restart] [-- CODEX_OPTIONS...]\nResume this tab's saved Codex conversation, or start one if absent.\nConfigured terminal tabs supply their IDs automatically.\n--fresh explicitly starts a new conversation.\nAutomatically restart after exit, resuming when an ID is saved; close the tab to stop. --no-restart runs once.\nConfigure the tab executable as ong-codex.\nThis wrapper passes --dangerously-bypass-hook-trust for this invocation; all enabled hooks may run without review. Global Codex config is not changed.");
             return Ok(());
         }
-        let path = session_path(system)?;
-        if flag == RECORD_FLAG {
-            return record(
+        let path = session_path_for(system, provider)?;
+        if flag == provider.record_flag() {
+            return record_for(
                 system,
                 &path,
                 &required("ONGLEET_CODEX_LAUNCH")?,
                 std::io::stdin().lock(),
+                provider,
+                |launch| report_activity(system, launch),
             );
         }
         let mut fresh = false;
@@ -580,9 +723,10 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
         if extra.first().is_some_and(|a| a == "--") {
             extra.remove(0);
         }
-        let hook = system
-            .paths
-            .hook_command(&required("ONGLEET_CODEX_HOOK_EXE")?, &[RECORD_FLAG])?;
+        let hook = system.paths.hook_command(
+            &required("ONGLEET_CODEX_HOOK_EXE")?,
+            &[provider.record_flag()],
+        )?;
         let mut state = begin(system, &path, fresh)?;
         // Keep terminal-generated interrupts directed at Codex without killing
         // its supervisor. The child restores normal dispositions before exec.
@@ -590,7 +734,7 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
         let mut rapid_exits = 0;
         loop {
             if let Some(id) = &state.conversation {
-                eprintln!("Resuming Codex conversation {id}. If unavailable, use --fresh to start a new conversation.");
+                eprintln!("Resuming {name} conversation {id}. If unavailable, use --fresh to start a new conversation.");
             }
             report_activity(system, &state.launch);
             // Supervisor restarts share a PTY, but must acquire readiness anew.
@@ -607,8 +751,17 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
                 .processes
                 .spawn(
                     crate::system::ProcessLaunch {
-                        executable: "codex".into(),
-                        args: codex_args(&state, &hook, &extra),
+                        executable: if provider == Provider::Claude {
+                            "claude"
+                        } else {
+                            "codex"
+                        }
+                        .into(),
+                        args: if provider == Provider::Claude {
+                            claude_args(&state, &hook, &extra)
+                        } else {
+                            codex_args(&state, &hook, &extra)
+                        },
                         env: std::collections::BTreeMap::from([(
                             "ONGLEET_CODEX_LAUNCH".into(),
                             state.launch.clone(),
@@ -629,25 +782,30 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
                 0
             };
             if rapid_exits >= 5 {
-                return Err("Codex exited too quickly five times; automatic restart stopped. Fix the reported error and reopen the tab.".into());
+                return Err(format!("{name} exited too quickly five times; automatic restart stopped. Fix the reported error and reopen the tab."));
             }
             if read_state(&path)?.conversation.is_some() {
-                eprintln!("Codex exited ({status}); resuming in 2 seconds. Close the tab to stop.");
+                eprintln!(
+                    "{name} exited ({status}); resuming in 2 seconds. Close the tab to stop."
+                );
             } else {
-                eprintln!("Codex exited ({status}) without a saved conversation ID; starting a new conversation in 2 seconds. Close the tab to stop.");
+                eprintln!("{name} exited ({status}) without a saved conversation ID; starting a new conversation in 2 seconds. Close the tab to stop.");
             }
             std::thread::sleep(std::time::Duration::from_secs(2));
             state = begin(system, &path, false)?;
         }
     })();
     if let Err(error) = result {
-        if flag == RECORD_FLAG && std::env::var("ONGLEET_DEBUG").as_deref() == Ok("1") {
+        if flag == provider.record_flag() && std::env::var("ONGLEET_DEBUG").as_deref() == Ok("1") {
             match log_hook_error(system, &error) {
                 Ok(path) => eprintln!("Codex hook error log: {}", path.display()),
                 Err(log_error) => eprintln!("Cannot write Codex hook error log: {log_error}"),
             }
         }
-        eprintln!("Codex conversation restoration: {error}");
+        eprintln!(
+            "{name} conversation restoration: {}",
+            error.replace("Codex", name)
+        );
         std::process::exit(1);
     }
 }

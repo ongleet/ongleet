@@ -455,3 +455,17 @@ an active matching turn increments it; interrupts, exits, subagents and duplicat
 stops do not. The registry tracks the last observed sequence per launch, so
 coalesced activity updates preserve counts without repeated delivery duplicates.
 No transcript parsing, desktop notification permission or polling is required.
+
+## Claude Code wrapper
+
+`codex.rs` shares bounded mapping writes, locks, generation tokens, notifications
+and supervision across `Provider::Codex` and `Provider::Claude`. The latter uses
+`claude-sessions/` and invocation-local JSON hooks via `--settings`, with Ongleet
+context appended via `--append-system-prompt`. The existing `CodexActivity` wire
+command/field and internal `ONGLEET_CODEX_*` environment keys remain shared for
+compatibility. The tab executable selects the provider when reading activity;
+sidebar summaries group Claude separately. `SessionStart` releases Claude's
+startup gate, including same-conversation resumes; Codex retains its OSC gate.
+Claude questions use `AskUserQuestion`; `PostToolUseFailure` clears tool waits,
+while `StopFailure` and `Notification: idle_prompt` clear work without completion
+counts. Claude has no equivalent interrupt hook; idle notifications can lag.

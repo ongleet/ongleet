@@ -301,7 +301,7 @@ impl SessionRegistry {
             return Ok(());
         };
         let session_id = archive.context().0.id;
-        for kind in ["terminal-history", "codex-sessions"] {
+        for kind in ["terminal-history", "codex-sessions", "claude-sessions"] {
             let base = root.join(kind);
             let folder = base.join(session_id.to_string());
             for directory in [&base, &folder] {

@@ -158,6 +158,10 @@ fn retention_uses_archive_time_and_purges_only_matching_application_artifacts() 
     std::fs::create_dir_all(&history).unwrap();
     std::fs::write(history.join(format!("{tab}.txt")), "old output").unwrap();
     std::fs::write(history.join("999999.txt"), "unrelated output").unwrap();
+    let claude = fixture.0.join("claude-sessions").join(session.to_string());
+    std::fs::create_dir_all(&claude).unwrap();
+    std::fs::write(claude.join(format!("{tab}.json")), "saved conversation").unwrap();
+    std::fs::write(claude.join("999999.json"), "unrelated conversation").unwrap();
     registry.delete_tab(tab, false).unwrap();
     let archived = registry.workspace.archives[0].archived_at;
     let id = registry.workspace.archives[0].id;
@@ -169,6 +173,7 @@ fn retention_uses_archive_time_and_purges_only_matching_application_artifacts() 
         0
     );
     assert!(history.join(format!("{tab}.txt")).exists());
+    assert!(claude.join(format!("{tab}.json")).exists());
     assert_eq!(
         registry
             .purge_expired_archives(archived + RETENTION_SECONDS)
@@ -176,6 +181,11 @@ fn retention_uses_archive_time_and_purges_only_matching_application_artifacts() 
         1
     );
     assert!(!history.join(format!("{tab}.txt")).exists());
+    assert!(!claude.join(format!("{tab}.json")).exists());
+    assert_eq!(
+        std::fs::read_to_string(claude.join("999999.json")).unwrap(),
+        "unrelated conversation"
+    );
     assert_eq!(
         std::fs::read_to_string(history.join("999999.txt")).unwrap(),
         "unrelated output"

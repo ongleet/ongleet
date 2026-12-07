@@ -35,7 +35,7 @@ sets the inactive group's selection; `tab select` activates the target's group.
 
 | Tab              | What it brings to your workflow                                                                                                                                                                              |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **Terminal**     | Run your shell, Codex or another terminal tool with Ghostty terminal emulation. Hidden terminals keep consuming output.                                                                                      |
+| **Terminal**     | Run your shell, Codex, Claude Code or another terminal tool with Ghostty terminal emulation. Hidden terminals keep consuming output.                                                                         |
 | **Files**        | Browse a folder tree and edit with syntax highlighting, recoverable local drafts and conflict-aware saves.                                                                                                   |
 | **Search**       | Find text recursively, filter paths and open matching files beside the results.                                                                                                                              |
 | **Diff**         | Review branch, commit and local changes in a continuous view, with file navigation, viewed markers and discussions you can send to an agent.                                                                 |
@@ -51,7 +51,7 @@ or with `ongleet session configure ID --description "Context"`. Read them with
 `ongleet session list --json` or `ongleet session config ID --json`.
 
 Session tags surface activity and review status in the sidebar. Unread notification
-badges appear on tabs and show their total on each session. Codex responses completed
+badges appear on tabs and show their total on each session. Codex and Claude Code responses completed
 while a tab is hidden or the application is unfocused add a notification; viewing
 the tab in the focused window clears its unread count. Counts reset on app restart. Reorder sessions
 and tabs, fold projects, and choose from six appearance presets shared by the app,
@@ -61,6 +61,9 @@ cells retain their launch colors.
 ![Reviewing checkout changes in Ongleet, with project navigation and tool tabs](docs/images/diff.png)
 
 See the [illustrated user guide](docs/USER_GUIDE.md) for a walkthrough of each tool.
+
+Claude Code users can configure `ong-claude` for per-tab conversation restoration,
+automatic restart and activity indicators. See the [usage guide](docs/USAGE.md#claude-code-conversation-restoration).
 
 ## Let your agent drive
 

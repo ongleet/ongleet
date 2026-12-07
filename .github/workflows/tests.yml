@@ -61,6 +61,8 @@ jobs:
         run: python3 -m compileall -q scripts
       - name: Run Python Codex wrapper subprocess tests
         run: python3 scripts/check-codex-wrapper.py src-tauri/target/debug/ong-codex
+      - name: Run Python Claude wrapper subprocess tests
+        run: python3 scripts/check-codex-wrapper.py src-tauri/target/debug/ong-claude --claude
       - name: Run Python native service tests / Wayland
         run: |
           # Moving between cgroups requires write access at the common ancestor.
@@ -195,7 +197,7 @@ jobs:
         run: >-
           mise exec -- cargo build --locked --release --manifest-path src-tauri/Cargo.toml
           --target x86_64-pc-windows-msvc --features tauri/custom-protocol
-          --bin ongleet-gui --bin ongleet --bin ong-codex
+          --bin ongleet-gui --bin ongleet --bin ong-codex --bin ong-claude
       - name: Stage, smoke-test and package executable deployment
         run: >-
           python scripts/package-windows.py

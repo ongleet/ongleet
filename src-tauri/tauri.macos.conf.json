@@ -22,7 +22,8 @@
       "hardenedRuntime": false,
       "files": {
         "MacOS/ongleet": "target/aarch64-apple-darwin/release/ongleet",
-        "MacOS/ong-codex": "target/aarch64-apple-darwin/release/ong-codex"
+        "MacOS/ong-codex": "target/aarch64-apple-darwin/release/ong-codex",
+        "MacOS/ong-claude": "target/aarch64-apple-darwin/release/ong-claude"
       }
     }
   }

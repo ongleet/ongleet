@@ -116,13 +116,17 @@ impl RuntimeState {
                     }
                 });
             }
-            session
-                .tags
-                .retain(|tag| !tag.name.eq_ignore_ascii_case("Codex"));
+            session.tags.retain(|tag| {
+                !tag.name.eq_ignore_ascii_case("Codex")
+                    && !tag.name.eq_ignore_ascii_case("Claude Code")
+            });
             if let Some(tag) = crate::session::codex_summary(&session.tabs) {
                 session.tags.push(tag);
-                session.tags.sort_by(|a, b| b.priority.cmp(&a.priority));
             }
+            if let Some(tag) = crate::session::agent_summary(&session.tabs, true) {
+                session.tags.push(tag);
+            }
+            session.tags.sort_by(|a, b| b.priority.cmp(&a.priority));
         }
         snapshot
     }

@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 
-EXECUTABLES = ("ongleet-gui.exe", "ongleet.exe", "ong-codex.exe")
+EXECUTABLES = ("ongleet-gui.exe", "ongleet.exe", "ong-codex.exe", "ong-claude.exe")
 
 
 def smoke_test(directory: Path, isolated: Path) -> None:
@@ -32,7 +32,7 @@ def smoke_test(directory: Path, isolated: Path) -> None:
             timeout=35, check=False,
         )
 
-    for name in ("ongleet.exe", "ong-codex.exe"):
+    for name in ("ongleet.exe", "ong-codex.exe", "ong-claude.exe"):
         result = run(name, "--help")
         if result.returncode != 0 or name.removesuffix(".exe") not in result.stdout:
             raise RuntimeError(f"Staged {name} help failed: {result.returncode}\n"

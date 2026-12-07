@@ -7,11 +7,12 @@ use tauri::ipc::Channel;
 // run, so the next application startup can retry after the environment is fixed.
 pub(crate) fn retry_codex_on_start(tab: &crate::session::PluginTab, status: &Status) -> bool {
     tab.resume_on_start
-        && tab
-            .config
-            .get("executable")
-            .and_then(|value| value.as_str())
-            == Some("ong-codex")
+        && matches!(
+            tab.config
+                .get("executable")
+                .and_then(|value| value.as_str()),
+            Some("ong-codex" | "ong-claude")
+        )
         && matches!(status, Status::Exited { code } if *code != 0)
 }
 
@@ -105,7 +106,14 @@ impl SessionRegistry {
         set_env("ONGLEET_TAB_ID", tab_id.to_string());
         // Resolve the opt-in wrapper through the running image, including after
         // rebuilds unlink that image. Never depend on a separately built helper.
-        if config.shell_command.is_none() && matches!(executable.as_deref(), Some("ong-codex")) {
+        if config.shell_command.is_none()
+            && matches!(executable.as_deref(), Some("ong-codex" | "ong-claude"))
+        {
+            let flag = if executable.as_deref() == Some("ong-claude") {
+                crate::codex::CLAUDE_WRAPPER_FLAG
+            } else {
+                crate::codex::WRAPPER_FLAG
+            };
             let data = self
                 .data_directory
                 .as_ref()
@@ -117,7 +125,7 @@ impl SessionRegistry {
                     .to_string_lossy()
                     .into_owned(),
             );
-            args.insert(0, crate::codex::WRAPPER_FLAG.into());
+            args.insert(0, flag.into());
             set_env("ONGLEET_CODEX_DATA", data.to_string_lossy().into_owned());
             set_env(
                 "ONGLEET_CODEX_HOOK_EXE",
