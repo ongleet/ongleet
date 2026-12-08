@@ -87,6 +87,8 @@ Pinned Ghostty adapters replace private `startRenderLoop` and detach
 On upgrades, revalidate writes, cursor notifications, hover, selection, scrolling,
 visibility and listener cleanup. Resize only visible, nonzero containers.
 Dispose resources on explicit closure.
+The mouse adapter blocks Ghostty's alternate-screen wheel-to-arrow fallback;
+normal scrollback and application-requested mouse reports remain available.
 
 `src/terminal-osc.ts` supplies the pinned engine's missing OSC 10/11 default-color
 query replies from the current terminal theme, preserving BEL/ST terminators.

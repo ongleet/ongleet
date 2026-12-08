@@ -61,6 +61,12 @@ export function attachTerminalMouse(
     event.stopImmediatePropagation();
   };
   const wheel = (event: WheelEvent) => {
+    if (!term.hasMouseTracking() && term.wasmTerm?.isAlternateScreen()) {
+      // Ghostty 0.4.0 otherwise turns alternate-screen wheel events into arrows.
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      return;
+    }
     if (!active(event) || !event.deltaY) return;
     event.preventDefault();
     event.stopImmediatePropagation();

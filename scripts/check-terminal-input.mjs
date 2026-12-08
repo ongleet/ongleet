@@ -13,6 +13,7 @@ const host = new EventTarget();
 globalThis.document = new EventTarget();
 host.querySelector = () => ({ getBoundingClientRect: () => ({ left: 10, top: 20 }) });
 const term = {
+  wasmTerm: engine,
   cols: 80,
   rows: 24,
   renderer: { charWidth: 10, charHeight: 20 },
@@ -47,6 +48,16 @@ function mouse(type, props = {}, target = host) {
 try {
   mouse('mousedown');
   assert.equal(reports.length, 0, 'Plain terminals retain local selection');
+  let upstreamWheelEvents = 0;
+  const upstreamWheel = () => upstreamWheelEvents++;
+  host.addEventListener('wheel', upstreamWheel);
+  assert.equal(mouse('wheel', { deltaY: -120 }).defaultPrevented, false);
+  assert.equal(upstreamWheelEvents, 1, 'Normal-screen wheel reaches history scrolling');
+  engine.write('\x1b[?1049h');
+  for (const deltaY of [-120, 120]) assert.equal(mouse('wheel', { deltaY }).defaultPrevented, true);
+  assert.equal(upstreamWheelEvents, 1, 'Alternate-screen wheel cannot reach arrow emulation');
+  assert.equal(reports.length, 0, 'Wheel never sends input without mouse tracking');
+  host.removeEventListener('wheel', upstreamWheel);
   engine.write('\x1b[?1002h\x1b[?1006h');
   assert.equal(mouse('mousedown').defaultPrevented, true);
   mouse('mousemove', { clientX: 45 });
