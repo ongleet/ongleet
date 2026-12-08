@@ -89,6 +89,9 @@ visibility and listener cleanup. Resize only visible, nonzero containers.
 Dispose resources on explicit closure.
 The mouse adapter blocks Ghostty's alternate-screen wheel-to-arrow fallback;
 normal scrollback and application-requested mouse reports remain available.
+Local history uses a finite 120 ms time-based animation that accumulates wheel
+bursts and reverses from the displayed position. Hidden terminals and external
+viewport changes stop it. Ghostty still renders history at whole-line boundaries.
 
 `src/terminal-osc.ts` supplies the pinned engine's missing OSC 10/11 default-color
 query replies from the current terminal theme, preserving BEL/ST terminators.

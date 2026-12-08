@@ -1,3 +1,4 @@
+import { attachTerminalScroll } from '../../../terminal-scroll';
 import {
   SdkError,
   type PluginSdk,
@@ -171,6 +172,9 @@ export class TerminalFrontend {
         (bytes) => this.sendBytes(bytes),
         () => !this.replaying && this.visible && !this.disposed,
       ),
+    );
+    this.subscriptions.push(
+      attachTerminalScroll(term, () => !this.replaying && this.visible && !this.disposed),
     );
     const redraw = () => {
       if (term.wasmTerm && this.visible)
