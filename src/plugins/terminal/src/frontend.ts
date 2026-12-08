@@ -363,6 +363,11 @@ export class TerminalFrontend {
         this.error(error);
       });
     };
+    // Clear both VT cells and canvas before connect can launch the command.
+    // Never clear on focus: output and restored history must survive navigation.
+    term.clear();
+    term.renderer?.clear();
+    if (term.wasmTerm) term.renderer?.render(term.wasmTerm, true, term.viewportY, term);
     started = this.sdk.pty
       .connect(
         {
