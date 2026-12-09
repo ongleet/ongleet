@@ -201,7 +201,6 @@ export function PullRequestContent({
   const generation = useRef(0);
   const refreshRef = useRef<() => void>(() => {});
   async function syncReviewTag(hasUnread: boolean, current: number) {
-    const tags = await sdk.session.listTags();
     if (current !== generation.current) return;
     const snapshot = reviewSnapshot.current;
     if (snapshot) {
@@ -212,10 +211,13 @@ export function PullRequestContent({
         hasUnread = latestUnread.length > 0;
       }
     }
-    const existing = tags.some((tag) => tag.name.toLowerCase() === 'pr: new review');
-    if (hasUnread && !existing)
-      await sdk.session.addTag({ name: 'PR: New review', dot: '#D29922', priority: 5 });
-    else if (!hasUnread && existing) await sdk.session.removeTag('PR: New review');
+    if (hasUnread && association)
+      await sdk.tab.setTag('pr-review', {
+        name: `PR #${association.number}: New review`,
+        dot: '#D29922',
+        priority: 5,
+      });
+    else await sdk.tab.removeTag('pr-review');
   }
   function readCursor(key: string): ReviewCursor | null {
     const saved = localStorage.getItem(key);
@@ -272,13 +274,15 @@ export function PullRequestContent({
         setData(result);
         setLastRefresh(new Date().toISOString());
         await updatePullRequestTag(
-          sdk.session,
+          sdk.tab,
           pullRequestStatus(result),
+          association?.number,
           () => request === generation.current,
         );
         await updatePipelineTag(
-          sdk.session,
+          sdk.tab,
           pipelineStatus(result.statusCheckRollup) === 'Failed',
+          association?.number,
           () => request === generation.current,
         );
         if (request !== generation.current) return;
@@ -352,7 +356,7 @@ export function PullRequestContent({
         setUnread([]);
         reviewSnapshot.current = undefined;
         setError('');
-        void sdk.session.removeTag('PR: New review').catch((error) => setError(String(error)));
+        void sdk.tab.removeTag('pr-review').catch((error) => setError(String(error)));
       }
       if (!next.loading && !next.busy && next.login && !next.paused) refreshRef.current();
     });
@@ -374,8 +378,10 @@ export function PullRequestContent({
     const current = generation.current;
     if (association) refreshRef.current();
     else
-      void updatePullRequestTag(sdk.session, null, () => current === generation.current)
-        .then(() => updatePipelineTag(sdk.session, false, () => current === generation.current))
+      void updatePullRequestTag(sdk.tab, null, undefined, () => current === generation.current)
+        .then(() =>
+          updatePipelineTag(sdk.tab, false, undefined, () => current === generation.current),
+        )
         .then(() => syncReviewTag(false, current))
         .catch((error) => {
           if (current === generation.current) setError(String(error));

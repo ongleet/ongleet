@@ -11,31 +11,38 @@ export function pullRequestStatus(pr: { state: string; isDraft: boolean }): stri
 }
 
 type TagService = {
-  listTags(): Promise<SessionTag[]>;
-  addTag(tag: SessionTag): Promise<SessionTag[]>;
+  setTag(key: string, tag: SessionTag): Promise<SessionTag[]>;
   removeTag(name: string): Promise<SessionTag[]>;
 };
+
+/** Update a tab-owned tag without changing tags published by other PR tabs. */
+async function updateTag(
+  service: TagService,
+  key: string,
+  desired: SessionTag | undefined,
+  isCurrent: () => boolean,
+) {
+  if (!isCurrent()) return;
+  if (desired) await service.setTag(key, desired);
+  else await service.removeTag(key);
+}
 
 export async function updatePullRequestTag(
   service: TagService,
   state: string | null,
+  number: number | undefined,
   isCurrent: () => boolean = () => true,
 ) {
-  const desired = state === null ? undefined : tags[state];
-  if (state !== null && !desired) throw new Error(`Unknown PR state: ${state}`);
-  const existing = await service.listTags();
-  const names = new Set(Object.values(tags).map((tag) => tag.name.toLowerCase()));
-  for (const tag of existing) {
-    if (!isCurrent()) return;
-    if (names.has(tag.name.toLowerCase()) && tag.name !== desired?.name)
-      await service.removeTag(tag.name);
-  }
-  if (
-    isCurrent() &&
-    desired &&
-    !existing.some((tag) => tag.name === desired.name && tag.dot === desired.dot)
-  )
-    await service.addTag(desired);
+  const status = state === null ? undefined : tags[state];
+  if (state !== null && !status) throw new Error(`Unknown PR state: ${state}`);
+  await updateTag(
+    service,
+    'pr-status',
+    status && number
+      ? { ...status, name: status.name.replace('PR:', `PR #${number}:`) }
+      : undefined,
+    isCurrent,
+  );
 }
 
 export function pipelineStatus(checks: import('./github').Check[]): string {
@@ -67,11 +74,13 @@ export function pipelineStatus(checks: import('./github').Check[]): string {
 export async function updatePipelineTag(
   service: TagService,
   failed: boolean,
+  number: number | undefined,
   isCurrent: () => boolean = () => true,
 ) {
-  const desired = { name: 'PR: Pipeline failed', dot: '#F85149' };
-  const existing = (await service.listTags()).find((tag) => tag.name === desired.name);
-  if (!isCurrent()) return;
-  if (failed && (!existing || existing.dot !== desired.dot)) await service.addTag(desired);
-  else if (!failed && existing) await service.removeTag(desired.name);
+  await updateTag(
+    service,
+    'pr-pipeline',
+    failed && number ? { name: `PR #${number}: Pipeline failed`, dot: '#F85149' } : undefined,
+    isCurrent,
+  );
 }

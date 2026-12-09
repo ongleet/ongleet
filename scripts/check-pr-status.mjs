@@ -58,42 +58,32 @@ test('a second review at the same timestamp is new; empty baselines detect the f
   assert.deepEqual(unreadReviews([first, second], acknowledgeReviews([second], cursor)), []);
 });
 
-test('PR transitions and removal preserve sibling tags and avoid redundant writes', async () => {
-  const sibling = { name: 'Codex', dot: '#123456', priority: 10 };
-  let tags = [sibling];
-  let writes = 0;
-  const service = {
-    async listTags() {
-      return tags;
+test('PR tabs publish independent numbered status tags and clear only their own keys', async () => {
+  const published = new Map();
+  const service = (tab) => ({
+    async setTag(key, tag) {
+      published.set(`${tab}:${key}`, tag);
+      return [];
     },
-    async addTag(tag) {
-      writes++;
-      tags = [...tags.filter((item) => item.name !== tag.name), tag];
-      return tags;
+    async removeTag(key) {
+      published.delete(`${tab}:${key}`);
+      return [];
     },
-    async removeTag(name) {
-      writes++;
-      tags = tags.filter((tag) => tag.name !== name);
-      return tags;
-    },
-  };
-  for (const state of ['DRAFT', 'OPEN', 'CLOSED', 'MERGED', 'DRAFT']) {
-    await updatePullRequestTag(service, state);
-    assert.deepEqual(tags, [
-      sibling,
-      {
-        name: `PR: ${state[0]}${state.slice(1).toLowerCase()}`,
-        dot: { DRAFT: '#9198A1', OPEN: '#3FB950', CLOSED: '#F85149', MERGED: '#A371F7' }[state],
-      },
-    ]);
-    const previous = writes;
-    await updatePullRequestTag(service, state);
-    assert.equal(writes, previous);
-  }
-  await assert.rejects(updatePullRequestTag(service, 'unexpected'), /Unknown PR state/);
-  assert.equal(tags.length, 2);
-  await updatePullRequestTag(service, null);
-  assert.deepEqual(tags, [sibling]);
+  });
+  const first = service(1);
+  const second = service(2);
+  await updatePullRequestTag(first, 'OPEN', 123);
+  await updatePullRequestTag(second, 'MERGED', 456);
+  assert.equal(published.get('1:pr-status').name, 'PR #123: Open');
+  assert.equal(published.get('2:pr-status').name, 'PR #456: Merged');
+  await updatePullRequestTag(first, 'CLOSED', 123);
+  assert.equal(published.get('1:pr-status').name, 'PR #123: Closed');
+  await updatePullRequestTag(first, 'OPEN', 789, () => false);
+  assert.equal(published.get('1:pr-status').name, 'PR #123: Closed');
+  await updatePullRequestTag(first, null, undefined);
+  assert.equal(published.size, 1);
+  assert.equal(published.get('2:pr-status').name, 'PR #456: Merged');
+  await assert.rejects(updatePullRequestTag(first, 'unexpected', 123), /Unknown PR state/);
 });
 
 // Only SDK I/O is replaced; authentication and GraphQL pagination use production code.
@@ -564,33 +554,26 @@ test('pipeline handles running reruns, mixed failures, skipped checks and absent
   assert.equal(pipelineStatus([{ state: 'PENDING' }]), 'Pending');
   assert.equal(pipelineStatus([{}]), 'Unknown');
 });
-test('pipeline failure tag survives unchanged snapshots and clears on recovery or association removal', async () => {
-  const sibling = { name: 'PR: Open', dot: '#3FB950' };
-  let tags = [sibling];
-  let writes = 0;
+test('pipeline tags include the PR number and clear through the tab-owned key', async () => {
+  const tags = new Map();
   const service = {
-    async listTags() {
-      return tags;
+    async setTag(key, tag) {
+      tags.set(key, tag);
+      return [];
     },
-    async addTag(tag) {
-      writes++;
-      tags.push(tag);
-      return tags;
-    },
-    async removeTag(name) {
-      writes++;
-      tags = tags.filter((tag) => tag.name !== name);
-      return tags;
+    async removeTag(key) {
+      tags.delete(key);
+      return [];
     },
   };
-  await updatePipelineTag(service, true);
-  assert.deepEqual(tags, [sibling, { name: 'PR: Pipeline failed', dot: '#F85149' }]);
-  await updatePipelineTag(service, true);
-  assert.equal(writes, 1);
-  await updatePipelineTag(service, false, () => false);
-  assert.equal(tags.length, 2);
-  await updatePipelineTag(service, false);
-  assert.deepEqual(tags, [sibling]);
+  await updatePipelineTag(service, true, 123);
+  assert.deepEqual(tags.get('pr-pipeline'), { name: 'PR #123: Pipeline failed', dot: '#F85149' });
+  await updatePipelineTag(service, false, 123, () => false);
+  assert.equal(tags.size, 1);
+  await updatePipelineTag(service, true, 456);
+  assert.equal(tags.get('pr-pipeline').name, 'PR #456: Pipeline failed');
+  await updatePipelineTag(service, false, undefined);
+  assert.equal(tags.size, 0);
 });
 test('linked issues paginate across repositories and reject incomplete snapshots', async () => {
   const first = {
