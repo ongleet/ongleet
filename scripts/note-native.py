@@ -54,7 +54,7 @@ def check(
     result = invoke('set-text', {'noteId': second_id, 'revision': data['revision'], 'text': 'Remember this decision'})
     invoke('set-text', {'noteId': first_id, 'revision': data['revision'], 'text': 'Stale overwrite'}, error='revision_conflict')
     assert result['noteId'] == second_id
-    client.click("//div[@class='note-list']/button[normalize-space()='Note 1']", 'xpath')
+    client.click("//div[@class='note-list']//button[normalize-space()='Note 1']", 'xpath')
     native.wait_for(lambda: (data if (data := ready()) and data['selectedNoteId'] == first_id else None), 'select first note')
     assert ready()['text'] == '# Session TODO\n- [ ] Review'
     assert state({'noteId': second_id})['data']['text'] == 'Remember this decision'
@@ -86,3 +86,28 @@ def check(
     data = native.wait_for(ready, 'restored notebook')
     assert data['text'] == 'Remember this decision' and len(data['notes']) == 3
     mark('Session archive/restore retains every note and the selected note')
+
+    # The cross supports cancellation; CLI deletion uses revision-checked persistence.
+    client.click('.note-delete')
+    native.wait_for(lambda: client.js("return !!document.querySelector('.note-panel dialog[open]')"), 'delete confirmation')
+    client.click("//dialog//button[normalize-space()='Cancel']", 'xpath')
+    assert len(ready()['notes']) == 3
+    data = ready()
+    target_id = data['notes'][0]['id']
+    invoke('delete-note', {'revision': data['revision'] - 1, 'noteId': target_id}, error='revision_conflict')
+    invoke('delete-note', {'revision': data['revision'], 'noteId': 'missing'}, error='invalid_arguments')
+    invoke('delete-note', {'revision': data['revision'], 'noteId': target_id})
+    assert len(ready()['notes']) == 2 and ready()['selectedNoteId'] == second_id
+    client.click('.note-delete')
+    native.wait_for(lambda: client.js("return !!document.querySelector('.note-panel dialog[open]')"), 'delete confirmation')
+    client.click("//dialog//button[normalize-space()='Delete permanently']", 'xpath')
+    native.wait_for(lambda: (data if (data := ready()) and len(data['notes']) == 1 else None), 'UI note deletion')
+    data = ready()
+    invoke('delete-note', {'revision': data['revision'], 'noteId': data['selectedNoteId']})
+    client.request('POST', '/refresh', {})
+    native.wait_for(lambda: command('tab', 'capabilities', tab)['stateAvailable'], 'empty notebook provider')
+    data = native.wait_for(ready, 'empty notebook persisted')
+    assert data['notes'] == [] and data['text'] == '' and data['selectedNoteId'] == ''
+    client.click("//button[normalize-space()='Add note']", 'xpath')
+    native.wait_for(lambda: (data if (data := ready()) and len(data['notes']) == 1 else None), 'add after deleting last note')
+    mark('UI delete confirmation/cancel and revision-checked CLI deletion preserve neighbors; empty notebook survives reload and supports adding notes')

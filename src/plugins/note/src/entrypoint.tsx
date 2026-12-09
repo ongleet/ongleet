@@ -1,5 +1,5 @@
 import { t } from '../../../i18n';
-import { Button, Input, TabPanel } from '../../../components/Controls';
+import { Button, Dialog, Input, TabPanel } from '../../../components/Controls';
 import { useEffect, useRef, useState } from 'react';
 import { SelectionSend } from '../../../components/SelectionSend';
 import { useSdk, useTabInteractions } from '../../../sdk';
@@ -14,6 +14,11 @@ function Content({ tab, session, visible }: PluginContentProps) {
   const sdk = useSdk();
   const [, render] = useState(0);
   const [inputError, setInputError] = useState('');
+  const [deleting, setDeleting] = useState<{ id: string; name: string }>();
+  const deleteDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (deleting) deleteDialog.current?.showModal();
+  }, [deleting]);
   const editor = useRef<NoteEditorHandle>(null);
   const [note] = useState(
     () =>
@@ -67,6 +72,8 @@ function Content({ tab, session, visible }: PluginContentProps) {
           note.rename(args.name as string, args.noteId as string);
           return args.noteId as string;
         }),
+      'delete-note': (args, { signal }) =>
+        note.act(args.revision as number, signal, () => note.remove(args.noteId as string)),
       'select-note': (args, { signal }) =>
         note.act(args.revision as number, signal, () => {
           note.select(args.noteId as string);
@@ -95,7 +102,7 @@ function Content({ tab, session, visible }: PluginContentProps) {
           <div className="note-sidebar-heading">
             <strong>{t('Notes')}</strong>
             <Button
-              disabled={note.loading || !note.notes.length}
+              disabled={note.loading}
               onClick={() =>
                 update(() => {
                   note.add();
@@ -107,51 +114,65 @@ function Content({ tab, session, visible }: PluginContentProps) {
           </div>
           <div className="note-list">
             {note.notes.map((item) => (
-              <Button
-                key={item.id}
-                aria-current={item.id === note.selectedNoteId ? 'true' : undefined}
-                title={item.name}
-                onClick={() => update(() => note.select(item.id))}
-              >
-                {item.name}
-              </Button>
+              <div className="note-list-item" key={item.id}>
+                <Button
+                  className="note-select"
+                  aria-current={item.id === note.selectedNoteId ? 'true' : undefined}
+                  title={item.name}
+                  disabled={note.loading}
+                  onClick={() => update(() => note.select(item.id))}
+                >
+                  {item.name}
+                </Button>
+                <Button
+                  className="note-delete"
+                  title={t('Delete note “{value0}”', { value0: item.name })}
+                  aria-label={t('Delete note “{value0}”', { value0: item.name })}
+                  disabled={note.loading}
+                  onClick={() => setDeleting({ id: item.id, name: item.name })}
+                >
+                  <span aria-hidden="true">×</span>
+                </Button>
+              </div>
             ))}
           </div>
         </aside>
         <div className="note-editor">
           <div className="note-toolbar">
             <span>{t('Markdown · saved automatically')}</span>
-            <SelectionSend
-              sessionId={session.id}
-              tabId={tab.id}
-              visible={visible}
-              label={t('Send to an agent…')}
-              dialogTitle={t('Send note or selection')}
-              capture={() => {
-                if (note.loading || !editor.current) throw new Error(t('Note is not ready.'));
-                const current = note.getNote();
-                return {
-                  source: 'Note',
-                  tabId: tab.id,
-                  noteId: current.id,
-                  path: current.name,
-                  ...editor.current.capture(),
-                  fullText: current.text,
-                  revision: String(note.revision),
-                };
-              }}
-              beforeSend={async (snapshot) => {
-                if (snapshot.source !== 'Note')
-                  throw new Error(t('The note changed. Close this dialog and capture it again.'));
-                try {
-                  const revision = await note.prepareSend(snapshot.noteId, snapshot.fullText);
-                  return { ...snapshot, revision: String(revision) };
-                } catch (error) {
-                  if (error instanceof Error) throw new Error(t(error.message));
-                  throw error;
-                }
-              }}
-            />
+            {!!note.notes.length && (
+              <SelectionSend
+                sessionId={session.id}
+                tabId={tab.id}
+                visible={visible}
+                label={t('Send to an agent…')}
+                dialogTitle={t('Send note or selection')}
+                capture={() => {
+                  if (note.loading || !editor.current) throw new Error(t('Note is not ready.'));
+                  const current = note.getNote();
+                  return {
+                    source: 'Note',
+                    tabId: tab.id,
+                    noteId: current.id,
+                    path: current.name,
+                    ...editor.current.capture(),
+                    fullText: current.text,
+                    revision: String(note.revision),
+                  };
+                }}
+                beforeSend={async (snapshot) => {
+                  if (snapshot.source !== 'Note')
+                    throw new Error(t('The note changed. Close this dialog and capture it again.'));
+                  try {
+                    const revision = await note.prepareSend(snapshot.noteId, snapshot.fullText);
+                    return { ...snapshot, revision: String(revision) };
+                  } catch (error) {
+                    if (error instanceof Error) throw new Error(t(error.message));
+                    throw error;
+                  }
+                }}
+              />
+            )}
             <Button
               type="button"
               className="note-reload"
@@ -197,6 +218,28 @@ function Content({ tab, session, visible }: PluginContentProps) {
           />
         </div>
       </div>
+      {deleting && (
+        <Dialog
+          ref={deleteDialog}
+          aria-label={t('Delete note')}
+          onCancel={() => setDeleting(undefined)}
+        >
+          <p>{t('Delete note “{value0}” permanently?', { value0: deleting.name })}</p>
+          <div className="dialog-actions">
+            <Button autoFocus onClick={() => setDeleting(undefined)}>
+              {t('Cancel')}
+            </Button>
+            <Button
+              onClick={() => {
+                update(() => note.remove(deleting.id));
+                setDeleting(undefined);
+              }}
+            >
+              {t('Delete permanently')}
+            </Button>
+          </div>
+        </Dialog>
+      )}
       {(note.error || inputError) && <p role="alert">{inputError || note.error}</p>}
       <div className="plugin-statusbar" role="status">
         {new TextEncoder().encode(note.text).length}

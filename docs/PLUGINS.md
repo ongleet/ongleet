@@ -144,7 +144,18 @@ persistence with `{revision, noteId}`. The revision belongs to the whole noteboo
 `create-note` takes `{revision, name}` and selects the new empty note;
 `rename-note` takes `{revision, noteId, name}`; `select-note` takes
 `{revision, noteId}`. All actions persist before returning and use the same UI
-mutations.
+mutations. `delete-note` takes `{revision, noteId}` and returns the deleted
+note ID. Deleting the selected note selects a neighbor; deleting the last note
+leaves an empty notebook (`selectedNoteId` and text are empty). The sidebar's
+cross button asks for confirmation before deleting.
+
+```bash
+ongleet tab invoke 42 delete-note --args '{"revision":2,"noteId":"NOTE_ID"}' --json
+```
+
+```ts
+await sdk.tabs.invoke(42, 'delete-note', { revision: 2, noteId: 'NOTE_ID' });
+```
 
 They reject stale revisions and pending UI edits. Hidden open tabs remain
 callable; closed or archived tabs must be reopened first. Actions follow the

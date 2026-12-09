@@ -115,3 +115,19 @@
   background: var(--selected);
   font-weight: 600;
 }
+
+.note-list-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.note-list-item .note-select {
+  flex: 1;
+  min-width: 0;
+}
+.note-list-item .note-delete {
+  flex: 0 0 28px;
+  padding: 0;
+  height: 28px;
+  text-align: center;
+}

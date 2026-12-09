@@ -89,10 +89,11 @@ export class NoteModel {
     if (
       !book ||
       !Array.isArray(book.notes) ||
-      !book.notes.length ||
       book.notes.length > 100 ||
       new Set(book.notes.map((note) => note.id)).size !== book.notes.length ||
-      !book.notes.some((note) => note.id === book.selectedNoteId)
+      (book.notes.length
+        ? !book.notes.some((note) => note.id === book.selectedNoteId)
+        : book.selectedNoteId !== '')
     )
       throw new SdkError('invalid_arguments', 'Invalid notebook or more than 100 notes.');
     for (const note of book.notes) {
@@ -143,6 +144,21 @@ export class NoteModel {
   add(name = `Note ${this.notes.length + 1}`) {
     const id = crypto.randomUUID();
     this.update({ notes: [...this.notes, { id, name, text: '' }], selectedNoteId: id });
+    return id;
+  }
+
+  /** Keep selection on a surviving neighbor, or clear it for an empty notebook. */
+  remove(id: string) {
+    this.getNote(id);
+    const index = this.notes.findIndex((note) => note.id === id);
+    const notes = this.notes.filter((note) => note.id !== id);
+    this.update({
+      notes,
+      selectedNoteId:
+        id === this.selectedNoteId
+          ? (notes[Math.min(index, notes.length - 1)]?.id ?? '')
+          : this.selectedNoteId,
+    });
     return id;
   }
 

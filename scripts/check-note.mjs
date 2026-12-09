@@ -123,6 +123,46 @@ const beforeLimit = JSON.stringify(notebook.book);
 assert.throws(() => notebook.edit('z'.repeat(4000)), /encoded storage limit/);
 assert.equal(JSON.stringify(notebook.book), beforeLimit);
 await notebook.save();
+// Deletion preserves other content, persists selection, and rejects unsafe actions.
+const thirdId = notebook.selectedNoteId;
+await assert.rejects(
+  notebook.act(notebook.revision - 1, signal, () => notebook.remove(firstId)),
+  /Read Note state again/,
+);
+await assert.rejects(notebook.act(notebook.revision, abort.signal, () => notebook.remove(firstId)));
+assert.throws(() => notebook.remove('missing'), /Unknown note/);
+await notebook.act(notebook.revision, signal, () => notebook.remove(firstId));
+assert.equal(notebook.selectedNoteId, thirdId);
+assert.equal(notebook.getNote(secondId).text, 'y'.repeat(24000));
+await notebook.act(notebook.revision, signal, () => notebook.remove(thirdId));
+assert.equal(notebook.selectedNoteId, secondId);
+const deleted = await notebook.act(notebook.revision, signal, () => notebook.remove(secondId));
+assert.equal(deleted.noteId, secondId);
+const empty = new NoteModel(storage, () => {});
+await empty.load();
+assert.deepEqual(empty.notes, []);
+assert.equal(empty.selectedNoteId, '');
+assert.equal(empty.text, '');
+const replacementId = empty.add('Fresh note');
+await empty.save();
+empty.edit('Pending edit');
+await assert.rejects(
+  empty.act(empty.revision, signal, () => empty.remove(replacementId)),
+  /unsaved edits/,
+);
+await empty.save();
+fail = true;
+await assert.rejects(
+  empty.act(empty.revision, signal, () => empty.remove(replacementId)),
+  /disk full/,
+);
+assert.equal(record.value.notes[0].text, 'Pending edit');
+assert.equal(empty.dirty, true);
+fail = false;
+await empty.save();
+await empty.load();
+assert.deepEqual(empty.notes, []);
+
 // Existing version-1 notes migrate once, preserving all text and stable IDs.
 record = { version: 1, revision: 7, value: { text: '# Existing memory\n- Keep this' } };
 const migrated = new NoteModel(storage, () => {});

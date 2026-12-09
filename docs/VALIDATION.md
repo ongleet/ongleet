@@ -6,6 +6,15 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-09, Note deletion passed the model persistence/concurrency suite,
+i18n checks, formatting and frontend/native builds. A private Xvfb/WebKitGTK
+run verified the cross button's confirmation and cancellation, CLI deletion,
+stale-revision and unknown-ID rejection, preservation of neighboring notes,
+and deletion of the last note. The empty notebook survived reload and allowed
+creating a new note. Existing create/rename/select and archive/restore checks
+also passed. Report: `/tmp/ongleet-diff-native-crfjn3jc/report.json`.
+Physical Wayland input, macOS and Windows were not tested.
+
 On 2026-12-07, `ong-claude` passed the shared wrapper subprocess suite for
 per-tab resume/fresh isolation, changed IDs, stale side hooks, literal arguments,
 exit codes, signal exits and bounded retries. The Codex subprocess suite passed

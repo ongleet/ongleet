@@ -182,7 +182,7 @@ notes; the Name field renames them. Each tab starts with a first note. Notes are
 stored locally in SQLite and survive restart and session archive/restore. Permanent deletion
 removes its contents; the normal 30-day archive retention applies. Agents can read
 its notes and revision with `tab state` and use revision-checked `set-text`,
-`create-note`, `rename-note` and `select-note` actions. See [Note interactions](PLUGINS.md#note) for examples.
+`create-note`, `rename-note`, `select-note` and `delete-note` actions. Each note has a delete button with confirmation. See [Note interactions](PLUGINS.md#note) for examples.
 
 Tabs use trusted plugins bundled into the app. Adding a plugin requires rebuilding Ongleet; there is no runtime installer or public SDK. The app owns navigation, stable IDs, ordering, selection and openings. Plugins own their configuration, content and resources. Terminal tabs keep the existing PTY, containment, replay, history and Codex behavior. Process status and restart eligibility apply only to terminals.
 

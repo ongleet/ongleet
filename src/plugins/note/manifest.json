@@ -290,6 +290,48 @@
             }
           }
         ]
+      },
+      "delete-note": {
+        "description": "Permanently delete a note by stable ID and persist before returning. Selects a surviving neighbor when deleting the selected note; deleting the last note leaves an empty notebook. Returns the deleted note ID. Requires the current notebook revision; rejects pending edits, stale revisions and unknown IDs.",
+        "readOnly": false,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "noteId": {
+              "type": "string",
+              "maxBytes": 128
+            }
+          },
+          "required": ["revision", "noteId"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "revision": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "noteId": {
+              "type": "string",
+              "maxBytes": 128
+            }
+          },
+          "required": ["revision", "noteId"]
+        },
+        "examples": [
+          {
+            "args": {
+              "revision": 1,
+              "noteId": "NOTE_ID"
+            }
+          }
+        ]
       }
     }
   }
