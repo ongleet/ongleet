@@ -6,6 +6,16 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-09, manual tab creation and background CLI creation passed 84
+session/terminal Rust tests (one benchmark ignored; known legacy archive fixture
+excluded). New tests cover active split selection, inactive-session unread counts,
+acknowledgement, failed creation and durable session selection/project folding.
+The private Xvfb/WebKitGTK lifecycle suite passed sixteen checks, including
+manual tab selection, CLI session/tab selection preservation, the visible sidebar
+unread badge, split interactions, restart and cleanup without survivors.
+Report: `/tmp/terminal-lifecycle-validation-vf7_wsvq/report.json`.
+Physical Wayland input, custom-tab dialog focus, macOS and Windows were not tested.
+
 On 2026-12-09, Note deletion passed the model persistence/concurrency suite,
 i18n checks, formatting and frontend/native builds. A private Xvfb/WebKitGTK
 run verified the cross button's confirmation and cancellation, CLI deletion,

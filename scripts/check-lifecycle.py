@@ -314,7 +314,19 @@ def run(args):
         actions['actions'][0]['config']['args'] = ['-u', '-c',
             "import subprocess,os,json,sys,runpy; result=subprocess.run(['ongleet','--json','session','list'],capture_output=True,text=True); open(" + repr(str(directory / 'cli-on-path.json')) + ", 'w').write(json.dumps({'returncode':result.returncode,'stdout':result.stdout,'stderr':result.stderr})); assert result.returncode==0,result.stderr; print('CLI_ON_PATH',flush=True); sys.argv=[" + repr(probe) + ",'reload']; runpy.run_path(" + repr(probe) + ",run_name='__main__')"]
         (config_path / 'actions.yaml').write_text(json.dumps(actions))
+        selected_before = client.invoke('sessions')['selectedId']
         first = cli('session', 'create', '--project', gid, '--name', 'CLI first')
+        assert client.invoke('sessions')['selectedId'] == selected_before, 'CLI session creation stole selection'
+        opened = cli('tab', 'create', '--session', first['id'], '--action', actions['actions'][0]['id'])
+        inactive = next(item for item in opened['sessions'] if item['id'] == first['id'])
+        added = inactive['tabs'][-1]
+        assert opened['selectedId'] == selected_before
+        assert inactive['selectedTabId'] == first['selectedTabId'], 'CLI tab creation stole selection'
+        assert added['notifications'].get('ongleet.tab-opened') == 1
+        wait_for(lambda: client.js(
+            "return [...document.querySelectorAll('.session-choice')].find(button=>button.querySelector('.session-name')?.textContent==='CLI first')?.querySelector('.notification-badge')?.textContent==='2'"
+        ), 'inactive session unread badge')
+        mark('CLI session/tab creation preserves selection and notifies inactive sessions')
         wid, tab = first['id'], first['selectedTabId']
         wait_for(lambda: 'TICK=' in client.screen(tab), 'CLI-created action running without reload')
         assert 'CLI_ON_PATH' in client.screen(tab)

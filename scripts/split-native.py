@@ -10,7 +10,7 @@ def check(
     wait_for: Callable[..., Any],
     mark: Callable[[str], None],
 ) -> None:
-    """Exercise split navigation with explicit selection of background openings."""
+    """Exercise manual tab focus and split navigation without replacing terminals."""
     known_tabs = [tab["id"] for tab in session["tabs"]]
     client.click('[aria-label="Session and tab menu"]')
     client.click("//details[@open]//button[@title='Open a new tab'][normalize-space()='Stream']", 'xpath')
@@ -22,11 +22,8 @@ def check(
         ),
         'new terminal opening',
     )
-    current = next(item for item in client.invoke('sessions')['sessions'] if item['id'] == session['id'])
-    assert current['selectedTabId'] == first, 'Opening a tab must preserve the active selection'
-    client.js("document.getElementById('tab-'+arguments[0]).click()", second)
-    wait_for(lambda: client.js("return document.querySelector('.session-pane:not([hidden]) [role=tab][aria-selected=true]')?.id==='tab-'+arguments[0]", second), 'explicit terminal selection')
-    mark('New terminal openings preserve focus; explicit selection activates the new terminal')
+    wait_for(lambda: client.js("return document.querySelector('.session-pane:not([hidden]) [role=tab][aria-selected=true]')?.id==='tab-'+arguments[0]", second), 'manual terminal opening selects new tab')
+    mark('Manual terminal openings automatically select the new terminal')
     wait_for(lambda: client.state(second), 'second split terminal')
     client.js("window.splitOriginal=document.getElementById('tab-panel-'+arguments[0]); document.getElementById('tab-'+arguments[0]).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:150,clientY:100}))", second)
     client.click("//div[@role='menu']//button[normalize-space()='Split Right']", 'xpath')

@@ -421,3 +421,136 @@ fn failed_start_persistence_releases_the_new_pty_even_when_restart_was_already_e
         );
     }
 }
+
+#[test]
+fn manual_openings_select_the_new_tab_in_the_active_split_group() {
+    let (_data, mut registry, session, first, second, _) = fixture();
+    registry.select(session).unwrap();
+    registry.select_tab(second).unwrap();
+    let opened = registry
+        .create_plugin_tab_with_focus(
+            session,
+            "Manual".into(),
+            "terminal".into(),
+            1,
+            serde_json::json!({"executable":"bash"}),
+            true,
+        )
+        .unwrap();
+    let session = opened
+        .sessions
+        .iter()
+        .find(|item| item.id == session)
+        .unwrap();
+    let id = session.tabs.last().unwrap().id;
+    assert_eq!(opened.selected_id, Some(session.id));
+    assert_eq!(session.selected_tab_id, Some(id));
+    assert!(session.layout().secondary.contains(&id));
+    assert_eq!(session.layout().selected, Some(first));
+    assert!(session.tabs.last().unwrap().notifications.is_empty());
+}
+
+#[test]
+fn background_openings_preserve_selection_and_notify_only_inactive_sessions() {
+    let (_data, mut registry, session, first, second, _) = fixture();
+    let selected = registry.workspace.selected_id;
+    let opened = registry
+        .create_plugin_tab(
+            session,
+            "Background".into(),
+            "terminal".into(),
+            1,
+            serde_json::json!({"executable":"bash"}),
+        )
+        .unwrap();
+    let item = opened
+        .sessions
+        .iter()
+        .find(|item| item.id == session)
+        .unwrap();
+    let tab = item.tabs.last().unwrap();
+    assert_eq!(opened.selected_id, selected);
+    assert_eq!(item.selected_tab_id, Some(first));
+    assert_eq!(item.layout().selected, Some(second));
+    assert_eq!(tab.notifications.get("ongleet.tab-opened"), Some(&1));
+    let id = tab.id;
+    registry.set_tab_notification_focus(id, true).unwrap();
+    assert!(!registry.runtime.tab_notifications.contains_key(&id));
+    registry.select(session).unwrap();
+    let opened = registry
+        .create_plugin_tab(
+            session,
+            "Active session".into(),
+            "terminal".into(),
+            1,
+            serde_json::json!({"executable":"bash"}),
+        )
+        .unwrap();
+    let item = opened
+        .sessions
+        .iter()
+        .find(|item| item.id == session)
+        .unwrap();
+    assert_eq!(item.selected_tab_id, Some(first));
+    assert!(item.tabs.last().unwrap().notifications.is_empty());
+}
+
+#[test]
+fn failed_background_creation_does_not_publish_notifications() {
+    let (_data, mut registry, session, _, _, _) = fixture();
+    registry.persistence.store().unwrap().reject_writes();
+    let expected = serde_json::to_value(registry.snapshot()).unwrap();
+    assert!(registry
+        .create_plugin_tab(
+            session,
+            "Rejected".into(),
+            "terminal".into(),
+            1,
+            serde_json::json!({"executable":"bash"}),
+        )
+        .is_err());
+    assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
+}
+
+#[test]
+fn agent_session_creation_keeps_selection_and_project_folding_durable() {
+    let (data, mut registry, _, _, _, _) = fixture();
+    let config = Directory::new();
+    let project = registry.workspace.projects[0].id;
+    crate::actions::load_project(&config.0, project).unwrap();
+    registry.fold_project(project, true).unwrap();
+    let selected = registry.workspace.selected_id;
+    let previous_tabs: Vec<_> = registry
+        .workspace
+        .sessions
+        .iter()
+        .map(|session| session.selected_tab_id)
+        .collect();
+    let opened = registry
+        .create_from_first_action(
+            Some(project),
+            "Agent session".into(),
+            data.path(),
+            &config.0,
+            String::new(),
+            false,
+        )
+        .unwrap();
+    assert_eq!(opened.selected_id, selected);
+    assert!(opened.projects[0].collapsed);
+    for (session, selected_tab) in opened.sessions.iter().zip(previous_tabs) {
+        assert_eq!(session.selected_tab_id, selected_tab);
+    }
+    let created = opened.sessions.last().unwrap();
+    assert_eq!(created.name, "Agent session");
+    assert_eq!(created.selected_tab_id, Some(created.tabs[0].id));
+    assert_eq!(
+        created.tabs[0].notifications.get("ongleet.tab-opened"),
+        Some(&1)
+    );
+    drop(registry);
+    let restored = SessionRegistry::open(&data.0).unwrap().snapshot();
+    assert_eq!(restored.selected_id, selected);
+    assert!(restored.projects[0].collapsed);
+    assert_eq!(restored.sessions.last().unwrap().name, "Agent session");
+}

@@ -200,12 +200,13 @@ fn create_tab(
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .create_plugin_tab(
+        .create_plugin_tab_with_focus(
             session_id,
             template.name,
             template.kind,
             template.config_version,
             template.config,
+            true,
         )
 }
 
@@ -222,7 +223,7 @@ fn create_custom_tab(
         .0
         .lock()
         .map_err(|e| e.to_string())?
-        .create_plugin_tab(session_id, name, kind, config_version, config)
+        .create_plugin_tab_with_focus(session_id, name, kind, config_version, config, true)
 }
 
 #[tauri::command]
@@ -420,6 +421,7 @@ fn create_session(
         directory,
         &directory_config,
         description.unwrap_or_default(),
+        true,
     )
 }
 

@@ -50,6 +50,8 @@ Session descriptions record context for people and agents; edit them in session 
 or with `ongleet session configure ID --description "Context"`. Read them with
 `ongleet session list --json` or `ongleet session config ID --json`.
 
+Opening a tab from the interface selects it immediately. CLI tab and session creation preserves your current selection. Adding a tab to an inactive session adds an unread badge.
+
 Session tags surface activity and review status in the sidebar. Unread notification
 badges appear on tabs and show their total on each session. Codex and Claude Code responses completed
 while a tab is hidden or the application is unfocused add a notification; viewing

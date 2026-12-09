@@ -137,6 +137,7 @@ impl SessionRegistry {
         directory: String,
         config_directory: &std::path::Path,
         description: String,
+        foreground: bool,
     ) -> Result<Snapshot, String> {
         let group = project_id
             .or_else(|| self.workspace.projects.first().map(|g| g.id))
@@ -148,7 +149,14 @@ impl SessionRegistry {
             .find(|action| crate::plugins::has_runtime(&action.kind))
             .ok_or("Project needs a terminal action to initialize a session")?;
         crate::plugins::validate(&action.kind, action.config_version, &action.config)?;
-        self.insert_session(group, name, directory, Some(action), description)
+        self.insert_session(
+            group,
+            name,
+            directory,
+            Some(action),
+            description,
+            foreground,
+        )
     }
 
     // Legacy stopped fixtures for restoration and explicit-start integration tests.
@@ -169,7 +177,7 @@ impl SessionRegistry {
         name: String,
         directory: String,
     ) -> Result<Snapshot, String> {
-        self.insert_session(project_id, name, directory, None, String::new())
+        self.insert_session(project_id, name, directory, None, String::new(), true)
     }
 
     fn insert_session(
@@ -179,6 +187,7 @@ impl SessionRegistry {
         directory: String,
         initial_action: Option<crate::actions::Action>,
         description: String,
+        foreground: bool,
     ) -> Result<Snapshot, String> {
         self.ensure_not_shutting_down()?;
         let name = valid_name(name)?;
@@ -203,13 +212,15 @@ impl SessionRegistry {
             tabs: vec![],
             selected_tab_id: None,
         });
-        self.workspace
-            .projects
-            .iter_mut()
-            .find(|g| g.id == project_id)
-            .unwrap()
-            .collapsed = false;
-        self.workspace.selected_id = Some(self.workspace.next_id);
+        if foreground {
+            self.workspace
+                .projects
+                .iter_mut()
+                .find(|g| g.id == project_id)
+                .unwrap()
+                .collapsed = false;
+            self.workspace.selected_id = Some(self.workspace.next_id);
+        }
         if let Some(action) = initial_action {
             self.create_plugin_tab(
                 self.workspace.next_id,

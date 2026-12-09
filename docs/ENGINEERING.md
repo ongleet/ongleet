@@ -142,7 +142,7 @@ Use native clipboard and Ghostty paste APIs. Validate selection mutations only o
 
 - Projects contain sessions and plugin tabs. Root changes affect future sessions; session directory changes affect future launches. Never mutate session directories during metadata operations.
 - Validate YAML before creating metadata. A new session launches the first configured terminal action, never a stopped placeholder.
-- New and reopened tabs retain the active tab and both visible split selections; the first tab in an empty session becomes active. New openings join the active split group. Brief sidebar/tab highlights signal new tabs and sessions without moving focus, respect reduced motion, and skip the initial restored snapshot.
+- Manual UI tab creation selects the new tab in the active split group. CLI/SDK new and reopened tabs retain the active tab and both visible split selections; the first tab in an empty session becomes active. CLI session creation preserves the selected session and project folding. New tabs in inactive sessions receive an unread notification, acknowledged when viewed. Brief sidebar/tab highlights respect reduced motion and skip the initial restored snapshot.
 - Keep definitions separate from openings. CLI closure retains definitions; GUI removal archives them. Persist plugin ID/version/payload and selection. Runtime supplies process status.
 - Explicit terminal Stop, tab close/removal and session archive validate all
   required confirmations, then persist `resume_on_start = false` for affected

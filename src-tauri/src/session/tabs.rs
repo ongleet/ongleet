@@ -63,6 +63,19 @@ impl SessionRegistry {
         config_version: u32,
         config: serde_json::Value,
     ) -> Result<Snapshot, String> {
+        self.create_plugin_tab_with_focus(session_id, name, kind, config_version, config, false)
+    }
+
+    /// UI openings select the new tab; control/SDK openings preserve selection.
+    pub fn create_plugin_tab_with_focus(
+        &mut self,
+        session_id: u64,
+        name: String,
+        kind: String,
+        config_version: u32,
+        config: serde_json::Value,
+        foreground: bool,
+    ) -> Result<Snapshot, String> {
         self.ensure_session_available(session_id)?;
         let name = name.trim().to_owned();
         if name.is_empty() {
@@ -110,8 +123,18 @@ impl SessionRegistry {
             display_order: session.tabs.len(),
             config,
         });
-        session.open_layout_tab(self.workspace.next_tab_id);
-        self.persist()
+        let id = self.workspace.next_tab_id;
+        session.open_layout_tab(id);
+        if foreground {
+            session.activate_layout_tab(id, false);
+            session.normalize_layout();
+        }
+        self.persist()?;
+        if self.workspace.selected_id != Some(session_id) {
+            self.runtime
+                .set_notification(id, "ongleet.tab-opened".into(), 1)?;
+        }
+        Ok(self.snapshot())
     }
 
     pub fn select_tab(&mut self, id: u64) -> Result<Snapshot, String> {

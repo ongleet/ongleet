@@ -353,10 +353,14 @@ pub fn handle(
                     directory,
                     &directory_config,
                     String::new(),
+                    false,
                 )
                 .map_err(failed)?;
             changed = true;
-            summary(&mut registry, &session(&next, next.selected_id.unwrap())?)?
+            summary(
+                &mut registry,
+                &session(&next, next.sessions.last().expect("Created session").id)?,
+            )?
         }
         Command::SessionRename { id, name } => {
             let old = session(&snapshot, id)?;

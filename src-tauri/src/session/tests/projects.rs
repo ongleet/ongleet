@@ -264,6 +264,7 @@ fn new_session_uses_first_configured_action_and_rejects_invalid_yaml_atomically(
             root.path(),
             &config.0,
             String::new(),
+            true,
         )
         .unwrap();
     let session = &snapshot.sessions[0];
@@ -287,7 +288,8 @@ fn new_session_uses_first_configured_action_and_rejects_invalid_yaml_atomically(
             "Rejected".into(),
             root.path(),
             &config.0,
-            String::new()
+            String::new(),
+            true,
         )
         .is_err());
     assert_eq!(serde_json::to_value(registry.snapshot()).unwrap(), expected);
@@ -323,6 +325,7 @@ fn common_environment_is_loaded_for_new_launches_and_action_overrides_win() {
             root.path(),
             &config.0,
             String::new(),
+            true,
         )
         .unwrap()
         .selected_id
@@ -401,6 +404,7 @@ fn external_actions_resolve_context_without_tabs_and_default_skips_commands() {
             root.path(),
             &config.0,
             String::new(),
+            true,
         )
         .unwrap();
     let id = snapshot.selected_id.unwrap();
@@ -430,7 +434,8 @@ fn external_actions_resolve_context_without_tabs_and_default_skips_commands() {
             "No default".into(),
             root.path(),
             &config.0,
-            String::new()
+            String::new(),
+            true,
         )
         .is_err());
     assert_eq!(registry.workspace.sessions.len(), 1);
