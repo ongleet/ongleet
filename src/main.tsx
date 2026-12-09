@@ -280,9 +280,15 @@ function SessionPane({
   const secondary = layout?.secondary ?? [];
   const activeGroup = secondary.includes(session.selectedTabId ?? -1) ? 1 : 0;
   const [context, setContext] = useState<{ id: number; x: number; y: number } | null>(null);
+  const contextMenu = useRef<HTMLDivElement>(null);
+  const contextTab = openTabs.find((tab) => tab.id === context?.id);
   useEffect(() => {
-    if (context)
-      document.querySelector<HTMLButtonElement>('.tab-context-menu button:not(:disabled)')?.focus();
+    const menu = contextMenu.current;
+    if (!context || !menu) return;
+    const rect = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(context.x, window.innerWidth - rect.width - 8))}px`;
+    menu.style.top = `${Math.max(8, Math.min(context.y, window.innerHeight - rect.height - 8))}px`;
+    menu.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
   }, [context]);
   const [preview, setPreview] = useState<'right' | 'below' | null>(null);
   const [resizeRatio, setResizeRatio] = useState<number | null>(null);
@@ -629,13 +635,16 @@ function SessionPane({
           onPointerCancel={() => setResizeRatio(null)}
         />
       )}
-      {context && (
+      {context && contextTab && (
         <div className="tab-context-backdrop" onPointerDown={() => setContext(null)}>
           <div
             className="tab-context-menu"
+            ref={contextMenu}
             role="menu"
+            aria-label={tabTitles[contextTab.id] ?? contextTab.name}
             onKeyDown={(e) => {
-              if (e.key === 'Escape') {
+              if (e.key === 'Escape' || e.key === 'Tab') {
+                if (e.key === 'Escape') e.preventDefault();
                 setContext(null);
                 document.getElementById(`tab-${context.id}`)?.focus();
               }
@@ -655,21 +664,39 @@ function SessionPane({
               }
             }}
             style={{
-              left: Math.min(context.x, window.innerWidth - 240),
-              top: Math.min(context.y, window.innerHeight - 180),
+              left: context.x,
+              top: context.y,
             }}
             onPointerDown={(e) => e.stopPropagation()}
           >
+            <div className="tab-context-heading">
+              <PluginIcon kind={contextTab.kind} />
+              <span>{tabTitles[contextTab.id] ?? contextTab.name}</span>
+            </div>
             <Button
               role="menuitem"
-              disabled={split || openTabs.length < 2}
+              disabled={disabled}
+              onClick={() => {
+                setContext(null);
+                configureTab(contextTab);
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 7h16M4 17h16M9 4v6M15 14v6" />
+              </svg>
+              {t('Configure…')}
+            </Button>
+            <div className="tab-context-separator" role="separator" />
+            <Button
+              role="menuitem"
+              disabled={disabled || split || openTabs.length < 2}
               onClick={() => void divide(context.id, 'right')}
             >
               {t('Split Right')}
             </Button>
             <Button
               role="menuitem"
-              disabled={split || openTabs.length < 2}
+              disabled={disabled || split || openTabs.length < 2}
               onClick={() => void divide(context.id, 'below')}
             >
               {t('Split Down')}
@@ -678,6 +705,7 @@ function SessionPane({
               <>
                 <Button
                   role="menuitem"
+                  disabled={disabled}
                   onClick={() => {
                     void moveTo(context.id, 1 - Number(secondary.includes(context.id)));
                     setContext(null);
@@ -687,6 +715,7 @@ function SessionPane({
                 </Button>
                 <Button
                   role="menuitem"
+                  disabled={disabled}
                   onClick={() => {
                     void saveLayout(layout!.direction === 'right' ? 'below' : 'right');
                     setContext(null);
@@ -696,6 +725,7 @@ function SessionPane({
                 </Button>
                 <Button
                   role="menuitem"
+                  disabled={disabled}
                   onClick={() => {
                     void saveLayout(null, []);
                     setContext(null);
@@ -705,6 +735,23 @@ function SessionPane({
                 </Button>
               </>
             )}
+            <div className="tab-context-separator" role="separator" />
+            <Button
+              role="menuitem"
+              disabled={disabled}
+              title={t('Archive “{value0}” for 30 days', {
+                value0: tabTitles[contextTab.id] ?? contextTab.name,
+              })}
+              onClick={() => {
+                setContext(null);
+                closeTab(contextTab);
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="M4 9h16v11H4zM3 4h18v5H3zM9 13h6" />
+              </svg>
+              {t('Archive tab')}
+            </Button>
           </div>
         </div>
       )}
