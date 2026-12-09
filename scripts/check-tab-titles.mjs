@@ -53,3 +53,9 @@ assert.doesNotThrow(() => unavailable.saveTabTitles(3, tabs, { 7: 'live title' }
 console.log(
   'Tab titles survive restart, isolate sessions, clear closed/reset tabs and tolerate unavailable storage.',
 );
+
+const manual = { id: 7, name: 'Reviewer', pluginData: { 'ongleet.title': { value: true } } };
+assert.equal(host.tabDisplayTitle(manual, { 7: 'automatic terminal title' }), 'Reviewer');
+assert.equal(restart().tabDisplayTitle(manual, {}), 'Reviewer');
+assert.equal(host.tabDisplayTitle({ id: 7, name: 'Shell' }, { 7: 'automatic' }), 'automatic');
+assert.equal(host.tabDisplayTitle({ id: 7, name: 'Shell' }, {}), 'Shell');

@@ -32,6 +32,7 @@ pub(crate) enum MetadataUpdate {
     TabName {
         id: u64,
         name: String,
+        plugin_data: PluginData,
     },
     TabConfig {
         id: u64,
@@ -163,11 +164,17 @@ impl MetadataStore {
                             ))
                             .execute(connection)?
                     }
-                    MetadataUpdate::TabName { id, name } => {
-                        diesel::update(tab_definitions::table.find(sql_id(*id)?))
-                            .set(tab_definitions::name.eq(name))
-                            .execute(connection)?
-                    }
+                    MetadataUpdate::TabName {
+                        id,
+                        name,
+                        plugin_data,
+                    } => diesel::update(tab_definitions::table.find(sql_id(*id)?))
+                        .set((
+                            tab_definitions::name.eq(name),
+                            tab_definitions::plugin_data_json
+                                .eq(serde_json::to_string(plugin_data)?),
+                        ))
+                        .execute(connection)?,
                     MetadataUpdate::TabConfig {
                         id,
                         version,
@@ -308,13 +315,18 @@ impl MetadataUpdate {
                 session.selected_tab_id = Some(*tab_id);
                 session.plugin_data = plugin_data.clone();
             }
-            Self::TabName { id, name } => {
+            Self::TabName {
+                id,
+                name,
+                plugin_data,
+            } => {
                 let tab = sessions
                     .iter_mut()
                     .flat_map(|session| &mut session.tabs)
                     .find(|tab| tab.id == *id)
                     .expect("Validated tab ID");
                 tab.name = name.clone();
+                tab.plugin_data = plugin_data.clone();
             }
             Self::TabConfig {
                 id,

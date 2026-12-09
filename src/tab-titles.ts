@@ -34,3 +34,10 @@ export function saveTabTitles(sessionId: number, tabs: PluginTab[], titles: Titl
     // Storage failures must not prevent live title updates or tab navigation.
   }
 }
+
+/** Explicit names stay stable when terminal or plugin titles change. */
+export function tabDisplayTitle(tab: PluginTab, titles: Titles): string {
+  return tab.pluginData?.['ongleet.title']?.value === true
+    ? tab.name
+    : (titles[tab.id] ?? tab.name);
+}

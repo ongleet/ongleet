@@ -2,7 +2,7 @@ import { useDiagnostics } from './useDiagnostics';
 import { adjacent } from './keyboard';
 import { NotificationBadge, notificationCount } from './components/NotificationBadge';
 import { useOpeningHighlight } from './components/useOpeningHighlight';
-import { loadTabTitles, openTabTitles, saveTabTitles } from './tab-titles';
+import { loadTabTitles, openTabTitles, saveTabTitles, tabDisplayTitle } from './tab-titles';
 import { useRenderDiagnostic } from './render-diagnostics';
 import { t, useLocale } from './i18n';
 import { Button, Dialog, Input, Select, Textarea, Tab, TabList } from './components/Controls';
@@ -22,6 +22,7 @@ import type { PluginTab } from './plugins/types';
 import { SessionSidebar } from './SessionSidebar';
 import { ArchivesDialog } from './ArchivesDialog';
 import { ProjectEditor } from './ProjectEditor';
+import { TabRename } from './TabRename';
 import { TabConfiguration } from './TabConfiguration';
 import { SessionMenu } from './SessionMenu';
 import { WindowTitleBar } from './WindowTitleBar';
@@ -271,6 +272,7 @@ function SessionPane({
   closeTab: (tab: PluginTab) => void;
   markRestoring: (delta: number) => void;
 }) {
+  const [renamingTab, setRenamingTab] = useState<PluginTab | null>(null);
   const [sharedSettingsTab, setSharedSettingsTab] = useState<number | null>(null);
   const sessionMenu = useRef<HTMLDetailsElement>(null);
   const openTabs = session.tabs.filter((tab) => tab.isOpen);
@@ -509,7 +511,7 @@ function SessionPane({
                       }}
                       onClick={() => void mutate('select_tab', { id: tab.id })}
                       title={t('{value0} — {value1} · Drag to reorder · Alt+← / Alt+→', {
-                        value0: tabTitles[tab.id] ?? tab.name,
+                        value0: tabDisplayTitle(tab, tabTitles),
                         value1:
                           tab.kind === 'terminal'
                             ? (statuses[tab.id]?.state ?? 'stopped')
@@ -528,7 +530,7 @@ function SessionPane({
                       }}
                     >
                       <PluginIcon kind={tab.kind} />
-                      <span className="tab-name">{tabTitles[tab.id] ?? tab.name}</span>
+                      <span className="tab-name">{tabDisplayTitle(tab, tabTitles)}</span>
                       <NotificationBadge count={notificationCount([tab])} />
                       {statuses[tab.id]?.state === 'exited' && (
                         <span>({(statuses[tab.id] as { code: number }).code})</span>
@@ -538,7 +540,7 @@ function SessionPane({
                       className="tab-icon tab-close"
                       disabled={disabled}
                       tabIndex={tab.id === groupActive?.id ? 0 : -1}
-                      aria-label={t('Close {value0}', { value0: tabTitles[tab.id] ?? tab.name })}
+                      aria-label={t('Close {value0}', { value0: tabDisplayTitle(tab, tabTitles) })}
                       title={t('Close and archive tab for 30 days')}
                       onClick={() => closeTab(tab)}
                     >
@@ -641,7 +643,7 @@ function SessionPane({
             className="tab-context-menu"
             ref={contextMenu}
             role="menu"
-            aria-label={tabTitles[contextTab.id] ?? contextTab.name}
+            aria-label={tabDisplayTitle(contextTab, tabTitles)}
             onKeyDown={(e) => {
               if (e.key === 'Escape' || e.key === 'Tab') {
                 if (e.key === 'Escape') e.preventDefault();
@@ -671,7 +673,7 @@ function SessionPane({
           >
             <div className="tab-context-heading">
               <PluginIcon kind={contextTab.kind} />
-              <span>{tabTitles[contextTab.id] ?? contextTab.name}</span>
+              <span>{tabDisplayTitle(contextTab, tabTitles)}</span>
             </div>
             <Button
               role="menuitem"
@@ -685,6 +687,19 @@ function SessionPane({
                 <path d="M4 7h16M4 17h16M9 4v6M15 14v6" />
               </svg>
               {t('Configure…')}
+            </Button>
+            <Button
+              role="menuitem"
+              disabled={disabled}
+              onClick={() => {
+                setContext(null);
+                setRenamingTab(contextTab);
+              }}
+            >
+              <svg aria-hidden="true" viewBox="0 0 24 24">
+                <path d="m15 4 5 5M4 20l5-1L21 7l-4-4L5 15z" />
+              </svg>
+              {t('Rename…')}
             </Button>
             <div className="tab-context-separator" role="separator" />
             <Button
@@ -740,7 +755,7 @@ function SessionPane({
               role="menuitem"
               disabled={disabled}
               title={t('Archive “{value0}” for 30 days', {
-                value0: tabTitles[contextTab.id] ?? contextTab.name,
+                value0: tabDisplayTitle(contextTab, tabTitles),
               })}
               onClick={() => {
                 setContext(null);
@@ -754,6 +769,17 @@ function SessionPane({
             </Button>
           </div>
         </div>
+      )}
+      {renamingTab && (
+        <TabRename
+          key={renamingTab.id}
+          tab={renamingTab}
+          dismiss={() => {
+            setRenamingTab(null);
+            document.getElementById(`tab-${renamingTab.id}`)?.focus();
+          }}
+          save={(name) => mutate('rename_tab', { id: renamingTab.id, name })}
+        />
       )}
       {!active && (
         <div className="empty-state">

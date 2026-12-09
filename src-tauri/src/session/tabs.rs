@@ -140,12 +140,28 @@ impl SessionRegistry {
             return Err("Tab name is required".into());
         }
         let session = self.tab_session_mut(id)?;
-        if session.tabs.iter().find(|t| t.id == id).unwrap().name == name {
+        let tab = session.tabs.iter().find(|t| t.id == id).unwrap();
+        if tab.name == name
+            && tab
+                .plugin_data
+                .get("ongleet.title")
+                .is_some_and(|entry| entry.value == serde_json::json!(true))
+        {
             return Ok(self.snapshot());
         }
+        let mut plugin_data = tab.plugin_data.clone();
+        plugin_data.insert(
+            "ongleet.title".into(),
+            super::Namespace {
+                version: 1,
+                revision: 1,
+                value: serde_json::json!(true),
+            },
+        );
         self.persist_update(MetadataUpdate::TabName {
             id,
             name: name.into(),
+            plugin_data,
         })
     }
 

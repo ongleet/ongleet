@@ -249,19 +249,22 @@ fn targeted_storage_reports_a_missing_row_instead_of_succeeding() {
     assert!(store
         .update(&MetadataUpdate::TabName {
             id: u64::MAX,
-            name: "Invalid SQL ID".into()
+            name: "Invalid SQL ID".into(),
+            plugin_data: Default::default(),
         })
         .is_err());
     assert!(store
         .update(&MetadataUpdate::TabName {
             id: 999999,
-            name: "Missing".into()
+            name: "Missing".into(),
+            plugin_data: Default::default(),
         })
         .is_err());
     store
         .update(&MetadataUpdate::TabName {
             id: primary,
             name: "Still usable".into(),
+            plugin_data: Default::default(),
         })
         .unwrap();
     assert_eq!(
@@ -719,4 +722,46 @@ fn full_metadata_rollback_preserves_live_runtime_ownership() {
     job.finished.store(true, Ordering::Release);
     registry.cancel_plugin_jobs(&[tab]).unwrap();
     registry.terminate_session(terminal, true).unwrap();
+}
+
+#[test]
+fn manual_title_survives_reload_and_preserves_tab_namespaces() {
+    let (_data, mut registry, first, _, primary, _) = fixture();
+    registry
+        .replace_plugin_data(
+            first,
+            Some(primary),
+            "opaque",
+            0,
+            7,
+            serde_json::json!({"preserve": "tab payload"}),
+        )
+        .unwrap();
+    let before = registry
+        .workspace
+        .sessions
+        .iter()
+        .flat_map(|session| &session.tabs)
+        .find(|tab| tab.id == primary)
+        .unwrap()
+        .plugin_data
+        .clone();
+    registry.rename_tab(primary, "  Reviewer  ".into()).unwrap();
+    let store = registry.persistence.store_mut().unwrap();
+    let saved = store.load().unwrap();
+    let tab = saved
+        .snapshot
+        .sessions
+        .iter()
+        .flat_map(|session| &session.tabs)
+        .find(|tab| tab.id == primary)
+        .unwrap();
+    assert_eq!(tab.name, "Reviewer");
+    assert_eq!(
+        tab.plugin_data["ongleet.title"].value,
+        serde_json::json!(true)
+    );
+    for (key, value) in before {
+        assert_eq!(tab.plugin_data[&key], value);
+    }
 }

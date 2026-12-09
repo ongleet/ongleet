@@ -1,5 +1,11 @@
 // English source messages are stable catalog keys. Preserve spaces in fragments.
 export const fr: Record<string, string> = {
+  'Rename…': 'Renommer…',
+  'Rename tab': 'Renommer l’onglet',
+  'This title is also used in the agent list.':
+    'Ce titre est aussi utilisé dans la liste des agents.',
+  'Unable to rename tab. See the application error for details.':
+    'Impossible de renommer l’onglet. Consultez l’erreur de l’application pour plus de détails.',
   'Enable diagnostics': 'Activer les diagnostics',
   'Disable diagnostics': 'Désactiver les diagnostics',
   'Ctrl+Alt+D: toggle diagnostics': 'Ctrl+Alt+D : activer ou désactiver les diagnostics',
