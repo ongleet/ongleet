@@ -173,6 +173,11 @@ impl SessionRegistry {
             }
         };
         session.previous_history = previous_history;
+        session
+            .program_status
+            .lock()
+            .unwrap()
+            .focus(self.runtime.focused_tabs.contains(&tab_id));
         self.runtime.terminals.insert(tab_id, session);
         if let Err(error) = self.persist_restart_flags(vec![RestartState {
             tab_id,

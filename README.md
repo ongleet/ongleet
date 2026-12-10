@@ -52,6 +52,11 @@ or with `ongleet session configure ID --description "Context"`. Read them with
 
 Opening a tab from the interface selects it immediately. CLI tab and session creation preserves your current selection. Adding a tab to an inactive session adds an unread badge.
 
+Tools that publish [OSC 7501 program status](docs/USAGE.md#common-program-status-osc-7501)
+appear in the sidebar's Tools group and notify you when blocked, completed or failed.
+Codex and Claude hooks expose the same status model while retaining their existing
+input and conversation guarantees.
+
 Session tags surface activity and review status in the sidebar. Unread notification
 badges appear on tabs and show their total on each session. Codex and Claude Code responses completed
 while a tab is hidden or the application is unfocused add a notification; viewing

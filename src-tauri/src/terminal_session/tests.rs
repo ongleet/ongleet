@@ -40,7 +40,7 @@ fn drain(session: &TerminalSession, receive: &mpsc::Receiver<Output>) -> Vec<u8>
                 session.acknowledge(seq).unwrap();
             }
             Output::Size { seq, .. } | Output::Ready { seq } => session.acknowledge(seq).unwrap(),
-            Output::Exit { .. } => {}
+            Output::Exit { .. } | Output::ProgramStatus => {}
             Output::Eof => return result,
             Output::Error { message } => panic!("PTY read failed: {message}"),
         }
@@ -754,4 +754,45 @@ fn text_submission_separates_enter_from_paste() {
         assert_eq!(drain(&session, &receive), b"SUBMITTED");
         session.close().unwrap();
     }
+}
+
+#[test]
+fn program_status_receives_live_pty_reports_and_does_not_replay_queries() {
+    let (output, receive) = channel();
+    let mut session = TerminalSession::spawn(
+        920,
+        launch(
+            r#"
+import os, select, tty, time
+tty.setraw(0)
+os.write(1, b'\x1b]7501;?\x1b\\')
+assert select.select([0], [], [], 5)[0], 'missing capability reply'
+assert os.read(0, 100) == b'\x1b]7501;?\x1b\\'
+for byte in b'\x1b]7501;state=blocked:kind=question:app=fixture\x07':
+    os.write(1, bytes([byte]))
+os.write(1, b'\x1b]7501;state=done:app=fixture\x1b\\')
+assert not select.select([0], [], [], .3)[0], 'unexpected repeated reply'
+os.write(1, b'finished')
+"#,
+        ),
+        output,
+    )
+    .unwrap();
+    let bytes = drain(&session, &receive);
+    assert!(bytes.ends_with(b"finished"));
+    let records = session.program_status.lock().unwrap().records();
+    assert_eq!(records.len(), 1);
+    assert_eq!(records[0].state, program_status::State::Done);
+    assert_eq!(records[0].app.as_deref(), Some("fixture"));
+    assert_eq!(session.program_status.lock().unwrap().unread, 2);
+    let (output, replay) = channel();
+    session.attach(output).unwrap();
+    let replayed = drain(&session, &replay);
+    assert_eq!(replayed, bytes);
+    assert_eq!(
+        session.program_status.lock().unwrap().unread,
+        2,
+        "replay cannot recreate notifications"
+    );
+    session.close().unwrap();
 }

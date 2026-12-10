@@ -1056,6 +1056,20 @@ fn mixed_provider_activity_uses_independent_sidebar_groups() {
         .codex_activity
         .insert(claude, Activity::Question);
     let snapshot = registry.snapshot();
+    let records = &snapshot.sessions[0].tabs;
+    assert_eq!(
+        records[0].program_status[0].state,
+        crate::terminal_session::program_status::State::Working
+    );
+    assert_eq!(records[0].program_status[0].source, "hooks");
+    assert_eq!(
+        records[1].program_status[0].kind.as_deref(),
+        Some("question")
+    );
+    assert_eq!(
+        records[1].program_status[0].app.as_deref(),
+        Some("claude-code")
+    );
     let tags = &snapshot.sessions[0].tags;
     let codex_tag = tags.iter().find(|tag| tag.name == "Codex").unwrap();
     let claude_tag = tags.iter().find(|tag| tag.name == "Claude").unwrap();

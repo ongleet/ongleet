@@ -1,9 +1,22 @@
 export type ProcessStatus = { state: 'running' } | { state: 'exited'; code: number };
+/** Program-owned metadata; never authorizes terminal input or queued delivery. */
+export type ProgramStatus = {
+  id: string;
+  state: 'idle' | 'working' | 'done' | 'blocked' | 'error';
+  app: string | null;
+  kind: 'permission' | 'question' | 'auth' | null;
+  progress: number | null;
+  title: string | null;
+  message: string | null;
+  source: 'osc' | 'hooks';
+};
+
 export type PtyOutput =
   | { type: 'data'; seq: number; bytes: number[] }
   | { type: 'size'; seq: number; cols: number; rows: number }
   | { type: 'ready'; seq: number }
   | { type: 'exit'; code: number }
+  | { type: 'programStatus' }
   | { type: 'eof' }
   | { type: 'error'; message: string };
 export type Attachment = { id: number; cols: number; rows: number; replay: boolean };

@@ -256,6 +256,43 @@ Ctrl+click opens terminal HTTP(S) links in the default browser and local `file:/
 
 Older link metadata can become unavailable after its 4,096-entry / 4 Mi-code-unit budget is exceeded; there is no second terminal emulator.
 
+## Common program status (OSC 7501)
+
+Any terminal program can publish `idle`, `working`, `done`, `blocked` or `error`
+through [OSC 7501](https://www.superlogical.com/rex/docs/build/program-status).
+Ongleet answers capability queries and reads reports from live PTY output,
+including hidden tabs. No wrapper or global shell configuration is required.
+
+```bash
+printf '\033]7501;state=working:app=my-tool\033\\'
+printf '\033]7501;state=blocked:kind=permission:app=my-tool\033\\'
+printf '\033]7501;state=done:app=my-tool\033\\'
+# Remove this terminal's reports when they are no longer relevant.
+printf '\033]7501;state=clear\033\\'
+```
+
+The sidebar's **Tools** group counts each reporting tab once, prioritizing blocked,
+failed, completed, working and idle states. New blocked, completed and failed
+reports add unread notifications while the tab is not viewed in the focused
+window. Identical reports and progress-only changes do not add unread counts.
+Focusing the tab acknowledges notifications; it does not rewrite program state.
+
+Reports may include `id`, `app`, `kind`, `progress`, and base64 UTF-8 `title`/`msg`.
+The current normalized records are available as `programStatus` in CLI tab/session
+snapshots and SDK `tabs.list` results, with `source: "osc"` or `"hooks"`.
+Records are runtime-only: WebView reload retains them without replaying status
+changes or capability replies; application restart starts with no records.
+
+`ong-codex` and `ong-claude` expose their existing validated hook activity through
+the same record shape. Hooks remain authoritative for those tabs; OSC cannot
+replace hook activity or duplicate their response notifications. Hook output may
+be captured by an agent, so wrappers retain their existing private control channel
+rather than relying on printing OSC from hook subprocesses.
+
+OSC reports are informational and never enable startup input or automatic message
+queue delivery. Tools without hooks can still receive explicit sends. Status does
+not provide conversation restoration or prove that a command completed correctly.
+
 ## WebView reload
 
 Reloading the interface reconnects to existing PTYs instead of launching duplicate processes. This also reconnects exited sessions so their retained output can be inspected. Rust retains a bounded in-memory byte/resize journal and replays it into the new Ghostty frontend with the same ACK backpressure used for live output. Terminal-generated responses and user input are suppressed during replay so old terminal queries cannot send duplicate replies into the process.

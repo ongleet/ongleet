@@ -323,11 +323,30 @@ export class TerminalFrontend {
     });
     this.finishStartupReplay = finishReplay;
     let started: Promise<number | undefined>;
+    // Bound refresh IPC during bursts; native status is already updated before
+    // this control event and remains independent of historical output replay.
+    let statusReading = false;
+    let statusDirty = false;
+    const refreshProgramStatus = async (id: number) => {
+      statusDirty = true;
+      if (statusReading) return;
+      statusReading = true;
+      try {
+        while (statusDirty && !this.disposed && this.id === id && this.term === term) {
+          statusDirty = false;
+          await this.sdk.pty.programStatusChanged(id);
+        }
+      } finally {
+        statusReading = false;
+      }
+    };
     const receive = (event: Output) => {
       void (async () => {
         const id = await started;
         if (id === undefined || this.id !== id || this.term !== term || this.disposed) return;
-        if (event.type === 'data') {
+        if (event.type === 'programStatus') {
+          await refreshProgramStatus(id);
+        } else if (event.type === 'data') {
           // Preserve byte boundaries all the way into Ghostty's stateful VT
           // parser. Never decode each PTY chunk as an independent UTF-8 string.
           terminalOsc.write(event.bytes);

@@ -430,7 +430,9 @@ export function SessionSidebar({
                                       style={{ backgroundColor: tag.dot }}
                                     />
                                   )}
-                                  {tag.name}
+                                  {tag.name === 'Tools' && tag.indicators?.length
+                                    ? t('Tools')
+                                    : tag.name}
                                   {tag.indicators?.map((indicator) => (
                                     <span
                                       className="session-tag-indicator"

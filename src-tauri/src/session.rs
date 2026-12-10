@@ -53,6 +53,8 @@ pub struct PluginTab {
     pub notifications: std::collections::BTreeMap<String, u32>,
     #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
     pub codex_activity: Option<crate::codex::Activity>,
+    #[serde(default, skip_deserializing, skip_serializing_if = "Vec::is_empty")]
+    pub program_status: Vec<crate::terminal_session::program_status::Record>,
     #[serde(default)]
     pub plugin_data: PluginData,
     pub config_version: u32,
@@ -659,6 +661,59 @@ pub(crate) fn is_claude_tab(tab: &PluginTab) -> bool {
         .as_str()
         .and_then(|value| std::path::Path::new(value).file_name())
         .is_some_and(|name| name == "ong-claude" || name == "ong-claude.exe")
+}
+
+/// Recognize opt-in wrappers without treating arbitrary status reporters as Codex.
+pub(crate) fn is_wrapper_tab(tab: &PluginTab) -> bool {
+    tab.config["executable"]
+        .as_str()
+        .and_then(|value| std::path::Path::new(value).file_name())
+        .is_some_and(|name| {
+            matches!(
+                name.to_str(),
+                Some("ong-codex" | "ong-codex.exe" | "ong-claude" | "ong-claude.exe")
+            )
+        })
+}
+
+pub(crate) fn program_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
+    use crate::terminal_session::program_status::State;
+    let mut indicators = Vec::new();
+    let ranked = [
+        (State::Blocked, "Waiting for input", "#f59e0b"),
+        (State::Error, "Failed", "#ef4444"),
+        (State::Done, "Completed", "#22c55e"),
+        (State::Working, "Working", "#60a5fa"),
+        (State::Idle, "Idle", "#94a3b8"),
+    ];
+    for (state, label, color) in &ranked {
+        let members: Vec<_> = tabs
+            .iter()
+            .filter(|tab| tab.is_open && tab.codex_activity.is_none())
+            .filter(|tab| {
+                ranked
+                    .iter()
+                    .find(|(state, _, _)| tab.program_status.iter().any(|r| r.state == *state))
+                    .is_some_and(|(selected, _, _)| selected == state)
+            })
+            .map(|tab| tab.name.clone())
+            .collect();
+        if !members.is_empty() {
+            indicators.push(TagIndicator {
+                label: (*label).into(),
+                color: (*color).into(),
+                count: members.len(),
+                members,
+            });
+        }
+    }
+    (!indicators.is_empty()).then_some(SessionTag {
+        name: "Tools".into(),
+        background: None,
+        dot: None,
+        priority: 100,
+        indicators,
+    })
 }
 
 pub(crate) fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {

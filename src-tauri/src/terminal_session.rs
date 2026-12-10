@@ -1,3 +1,4 @@
+pub mod program_status;
 use crate::system::{Cancellation, TerminalControl, TerminalService};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -20,6 +21,7 @@ pub enum Output {
     Ready { seq: u64 },
     Exit { code: u32 },
     Eof,
+    ProgramStatus,
     Error { message: String },
 }
 
@@ -128,6 +130,7 @@ struct Resources {
 pub struct TerminalSession {
     pub id: u64,
     pub previous_history: String,
+    pub program_status: Arc<Mutex<program_status::Status>>,
     initial_cols: u16,
     initial_rows: u16,
     resources: Arc<(Mutex<Resources>, Condvar)>,
@@ -235,6 +238,9 @@ impl TerminalSession {
         let drain_done = Arc::new((Mutex::new(false), Condvar::new()));
         let reader_done = drain_done.clone();
         let reader_flow = flow.clone();
+        let program_status = Arc::new(Mutex::new(program_status::Status::default()));
+        let reader_status = program_status.clone();
+        let status_input = input.clone();
         let reader_thread = std::thread::spawn(move || {
             let mut drained = 0usize;
             let (lock, changed) = &*reader_flow;
@@ -260,6 +266,18 @@ impl TerminalSession {
                         break;
                     }
                     Ok(n) => {
+                        let (status_changed, reply) =
+                            reader_status.lock().unwrap().feed(&bytes[..n]);
+                        if let Some(bytes) = reply {
+                            // Capability replies share the bounded writer; never block
+                            // output ACKs or shutdown when input is saturated.
+                            let (done, _) = mpsc::channel();
+                            let _ = status_input.try_send(Input {
+                                bytes,
+                                enter: false,
+                                done,
+                            });
+                        }
                         let mut state = lock.lock().unwrap();
                         if state.closed {
                             break;
@@ -273,6 +291,11 @@ impl TerminalSession {
                                 state.ended = true;
                                 state.dispatch();
                                 break;
+                            }
+                        }
+                        if status_changed {
+                            if let Some(output) = &state.output {
+                                let _ = output.send(Output::ProgramStatus);
                             }
                         }
                         let record = Record::Data(bytes[..n].to_vec());
@@ -309,6 +332,14 @@ impl TerminalSession {
                     }
                 }
             }
+            let status_changed = reader_status.lock().unwrap().exit();
+            if status_changed {
+                if let Some(output) = &reader_flow.0.lock().unwrap().output {
+                    let _ = output.send(Output::ProgramStatus);
+                }
+            }
+            // Drop this sender before the reaper joins the writer.
+            drop(status_input);
             *reader_done.0.lock().unwrap() = true;
             reader_done.1.notify_all();
         });
@@ -379,8 +410,8 @@ impl TerminalSession {
                 }
                 reaper_flow.1.notify_all();
             }
-            let _ = writer_thread.join();
             let _ = reader_thread.join();
+            let _ = writer_thread.join();
             *drain_done.0.lock().unwrap() = true;
             drain_done.1.notify_all();
             if let Some(timer) = drain_timer {
@@ -394,6 +425,7 @@ impl TerminalSession {
         Ok(Self {
             id,
             previous_history: String::new(),
+            program_status,
             initial_cols: cols,
             initial_rows: rows,
             resources,
@@ -412,6 +444,9 @@ impl TerminalSession {
             return Err("Terminal is stopped".into());
         }
         flow.output = Some(output);
+        if !self.program_status.lock().unwrap().records().is_empty() {
+            let _ = flow.output.as_ref().unwrap().send(Output::ProgramStatus);
+        }
         // Sequence numbers never reset: an old frontend cannot ACK replay data.
         flow.acked = flow.sent;
         flow.pending = flow.journal.clone().into();

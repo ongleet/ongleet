@@ -101,6 +101,29 @@ notifications before Ghostty, leaving other bytes and warnings intact. Pending
 OSC capture is capped at 8 KiB; oversized sequences pass through unchanged.
 This is a narrow compatibility boundary, not a second terminal emulator.
 
+`terminal_session/program_status.rs` observes live PTY output in Rust before
+transport without modifying screen bytes. It handles OSC 7501 and its fixed
+BEL/ST capability replies, OSC 133 prompt expiry and RIS clearing. Reports are
+bounded to 4 KiB and 64 records per terminal, with bounded base64 single-line
+UTF-8 metadata and hierarchical clear/app inheritance. Working/blocked (and idle)
+records expire at PTY EOF or a shell prompt; done/error records survive until
+replaced, cleared or the runtime closes. Closing/restarting the PTY drops its
+store. No periodic polling or status persistence is introduced.
+
+Status changes use non-journaled control events; frontend refresh IPC is coalesced
+and validates attachment/runtime identity. Output replay cannot apply reports,
+resend capability replies or increment notifications. Capability replies use the
+bounded writer and may be dropped under input saturation rather than block the
+reader. A read containing multiple queries receives at most one reply.
+
+Runtime snapshots expose `programStatus` records to the GUI, CLI and SDK. Wrapper
+hooks normalize to this model and take precedence over OSC; their launch and
+conversation checks, readiness and response counts stay unchanged. Generic OSC
+status never populates `codexActivity` or drives the agent message FIFO. The Tools
+sidebar aggregate counts one representative state per reporting tab. Unread counts
+are native runtime state, deduplicate identical/progress-only reports and clear
+through the existing notification-focus path.
+
 Restored plugin content attaches lazily on first visibility or configuration
 opening, then remains mounted while hidden. Terminal and PR entrypoints opt into
 immediate background attachment to preserve PTY consumption and status polling.

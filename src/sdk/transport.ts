@@ -97,6 +97,7 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
             isOpen: boolean;
             agentReceiver: boolean;
             codexActivity: import('./types').AgentActivity | null;
+            programStatus: import('./types').ProgramStatus[];
           }[];
         }>(0, 'list', args),
       capabilities: (tabId: number) =>
@@ -422,6 +423,7 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         return native<Attachment | null>('sdk_pty_connect', { id, attachment, ...options, output });
       },
       acknowledge: (runtimeId: number, seq: number) => pty<void>('acknowledge', { runtimeId, seq }),
+      programStatusChanged: (runtimeId: number) => pty<void>('programStatusChanged', { runtimeId }),
       codexReady: (runtimeId: number, launch: string) =>
         pty<void>('codexReady', { runtimeId, launch }),
       sendText: async (

@@ -6,6 +6,32 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-10, common OSC 7501 program status passed 287 Rust tests across all
+targets, including real-PTY capability negotiation, fragmented reports and replay
+without duplicated unread counts. Three existing tests remained ignored; the known
+legacy archive fixture was excluded
+(`restores_legacy_codex_archive_with_new_wrapper_and_original_association`).
+Six parser/model tests also passed after hardening malformed-id rejection.
+Terminal input/OSC/Ghostty, history/reuse, selection-send/FIFO and i18n checks passed,
+as did frontend/native builds and boundary checks.
+
+The private Xvfb/WebKitGTK OSC suite passed all four checks: exact capability/color
+replies, hidden terminal processing, tool sidebar/unread state, duplicate/progress
+suppression, replay, focus acknowledgement and clear. Report:
+`/tmp/ongleet-diff-native-ueq4r2mn/report.json`. Both wrapper activity suites passed
+four checks each, now also checking normalized hook records and rejecting unrelated
+OSC overrides during startup and active questions. Reports:
+`/tmp/ong-codex-activity-fap713ht/report.json` (Claude),
+`/tmp/ong-codex-activity-3svlmx93/report.json` (Codex).
+All three runs reported no surviving owned processes. The initial OSC fixture
+needed explicit session/tab selection for the current CLI behavior; another
+attempt loaded a development binary while Cargo rebuilt it, so completed runs
+used a separate bundled binary copy.
+
+Physical Wayland input, macOS/Windows and authenticated live-agent OSC/hook
+interoperability were not tested. OSC remains presentation-only and cannot drive
+automatic queued delivery; the full terminal compatibility gate remains open.
+
 On 2026-12-09, manual tab creation and background CLI creation passed 84
 session/terminal Rust tests (one benchmark ignored; known legacy archive fixture
 excluded). New tests cover active split selection, inactive-session unread counts,

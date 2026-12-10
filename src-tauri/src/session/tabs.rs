@@ -112,6 +112,7 @@ impl SessionRegistry {
         session.tabs.push(PluginTab {
             runtime_present: false,
             codex_activity: None,
+            program_status: Vec::new(),
             notifications: Default::default(),
             plugin_data: Default::default(),
             kind,

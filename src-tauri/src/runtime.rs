@@ -115,6 +115,27 @@ impl RuntimeState {
                         *activity
                     }
                 });
+                if let Some(activity) = tab.codex_activity {
+                    tab.program_status =
+                        crate::terminal_session::program_status::Record::from_activity(
+                            activity,
+                            crate::session::is_claude_tab(tab),
+                        )
+                        .into_iter()
+                        .collect();
+                } else if !crate::session::is_wrapper_tab(tab) {
+                    if let Some(terminal) = self.terminals.get(&tab.id) {
+                        let status = terminal.program_status.lock().unwrap();
+                        tab.program_status = status.records();
+                        if status.unread > 0 {
+                            tab.notifications
+                                .insert("program-status".into(), status.unread);
+                        }
+                    }
+                }
+            }
+            if let Some(tag) = crate::session::program_summary(&session.tabs) {
+                session.tags.push(tag);
             }
             session.tags.retain(|tag| {
                 !tag.name.eq_ignore_ascii_case("Codex")
@@ -153,10 +174,16 @@ impl RuntimeState {
     }
 
     pub(crate) fn focus_notification(&mut self, id: u64, focused: bool) -> bool {
+        let status_changed = self.terminals.get(&id).is_some_and(|terminal| {
+            let mut status = terminal.program_status.lock().unwrap();
+            let changed = focused && status.unread > 0;
+            status.focus(focused);
+            changed
+        });
         if focused {
             let changed = self.focused_tabs.insert(id);
             let cleared = self.tab_notifications.remove(&id).is_some();
-            changed || cleared
+            changed || cleared || status_changed
         } else {
             self.focused_tabs.remove(&id)
         }

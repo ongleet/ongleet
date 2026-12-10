@@ -5,6 +5,7 @@ export type PluginTab = {
   runtimePresent?: boolean;
   notifications?: Record<string, number>;
   codexActivity?: CodexActivity;
+  programStatus?: import('../sdk/types').ProgramStatus[];
   id: number;
   kind: string;
   configVersion: number;

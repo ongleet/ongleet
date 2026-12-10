@@ -56,7 +56,9 @@ while True:
     entries = json.loads(events.read_text()) if events.exists() else []
     for event in entries[cursor:]:
         if event['hook_event_name'] == 'Exit': sys.exit(0)
-        if event['hook_event_name'] == 'Ready' and '--settings' not in sys.argv:
+        if event['hook_event_name'] == 'Osc':
+            print(chr(27) + ']7501;state=idle:app=fixture' + chr(7), end='', flush=True)
+        elif event['hook_event_name'] == 'Ready' and '--settings' not in sys.argv:
             print(chr(27) + ']7501;state=idle:app=codex' + chr(27) + chr(92), end='', flush=True)
         else:
             if event['hook_event_name'] == 'Ready': event = {'hook_event_name':'SessionStart', 'source':'startup'}
@@ -93,11 +95,19 @@ def send(tab, name, **fields):
     temporary.write_text(json.dumps(entries))
     temporary.replace(path)
 
-def activity(tab, expected):
-    def observed():
+def activity(tab: int, expected: str) -> None:
+    """Check both the input-authoritative state and its common presentation."""
+    def observed() -> bool:
         snapshot = client.invoke('sessions')
-        return any(t['id'] == tab and t.get('codexActivity') == expected
-                   for s in snapshot['sessions'] for t in s['tabs'])
+        target = next((t for s in snapshot['sessions'] for t in s['tabs'] if t['id'] == tab), None)
+        if target is None or target.get('codexActivity') != expected:
+            return False
+        records = target.get('programStatus', [])
+        if expected == 'stopped':
+            return not records
+        state = {'starting': 'working', 'question': 'blocked', 'approval': 'blocked'}.get(expected, expected)
+        kind = {'question': 'question', 'approval': 'permission'}.get(expected)
+        return len(records) == 1 and records[0]['source'] == 'hooks' and records[0]['state'] == state and records[0]['kind'] == kind
     native.wait_for(observed, f'tab {tab}: {expected}')
 
 def badge(expected):
@@ -133,6 +143,8 @@ with (directory / 'driver.log').open('w') as log:
         first = snapshot['selectedTabId']
         native.wait_for(lambda: (directory / f'started-{first}.json').exists(), 'first wrapper')
         activity(first, 'starting')
+        send(first, 'Osc')
+        activity(first, 'starting')
         refused = subprocess.run([args.cli, '--json', 'tab', 'input', str(first), '--text', 'must not reach setup', '--enter'], env=env, capture_output=True, text=True, timeout=10)
         assert refused.returncode != 0 and 'No input was written' in (refused.stdout + refused.stderr), refused.stdout + refused.stderr
         try:
@@ -163,6 +175,8 @@ with (directory / 'driver.log').open('w') as log:
         activity(first, 'working')
         badge('Working')
         send(first, 'PreToolUse', tool_name='AskUserQuestion' if claude else 'request_user_input', tool_use_id='question')
+        activity(first, 'question')
+        send(first, 'Osc')
         activity(first, 'question')
         send(second, 'UserPromptSubmit')
         activity(second, 'working')
