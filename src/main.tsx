@@ -1,3 +1,4 @@
+import { usePluginCatalog } from './plugins';
 import { useDiagnostics } from './useDiagnostics';
 import { adjacent } from './keyboard';
 import { NotificationBadge, notificationCount } from './components/NotificationBadge';
@@ -877,6 +878,7 @@ function ShortcutHelp({ close }: { close: () => void }) {
 }
 
 function App() {
+  usePluginCatalog();
   useLocale();
   const [appearanceReady, setAppearanceReady] = useState(!isTauri());
   useEffect(() => {

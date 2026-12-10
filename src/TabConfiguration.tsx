@@ -1,3 +1,4 @@
+import { usePluginCatalog } from './plugins';
 import { t } from './i18n';
 import { Button, Dialog, Textarea } from './components/Controls';
 import { useEffect, useRef, useState } from 'react';
@@ -13,6 +14,7 @@ export function TabConfiguration({
   save: (config: unknown) => Promise<boolean>;
   dismiss: () => void;
 }) {
+  usePluginCatalog();
   const dialog = useRef<HTMLDialogElement>(null);
   const editor = actionEditor(tab.kind);
   const [draft, setDraft] = useState(

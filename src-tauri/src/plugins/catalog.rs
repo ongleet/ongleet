@@ -1,18 +1,13 @@
 //! Agent-facing discovery; examples are checked against the real plugin validators.
 use serde_json::{json, Value};
 
-fn manifests() -> Vec<Value> {
-    super::manifests()
-        .into_iter()
-        .map(|mut manifest| {
-            manifest["kind"] = manifest["id"].clone();
-            manifest
-        })
-        .collect()
-}
+#[cfg(test)]
 pub fn catalog() -> Value {
+    with_manifests(super::manifests())
+}
+pub fn with_manifests(values: Vec<Value>) -> Value {
     json!({
-        "types": manifests(),
+        "types": values.into_iter().map(|mut m| { m["kind"] = m["id"].clone(); m }).collect::<Vec<_>>(),
         "configuration": {
             "mode": "replace",
             "description": "config is the plugin object itself, without a kind/configVersion wrapper. Unknown fields are rejected. Omitted fields use plugin defaults; this is not a patch.",

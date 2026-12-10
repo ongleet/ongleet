@@ -1,3 +1,4 @@
+import { usePluginCatalog } from './plugins';
 import { t } from './i18n';
 import {
   Button,
@@ -38,6 +39,7 @@ export function SessionMenu({
   disabled: boolean;
   mutate: (command: string, args: Record<string, unknown>) => Promise<boolean>;
 }) {
+  usePluginCatalog();
   const menu = useRef<HTMLDetailsElement>(null);
   const [actions, setActions] = useState<Action[]>([]);
   const [loading, setLoading] = useState(false);
@@ -245,8 +247,8 @@ function CustomTab({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const editor = actionEditor(kind)!;
-  const Editor = editor.ConfigurationEditor;
+  const editor = actionEditor(kind);
+  const Editor = editor?.ConfigurationEditor;
   return (
     <Dialog
       ref={(node) => {
@@ -268,6 +270,7 @@ function CustomTab({
           setBusy(true);
           void (async () => {
             try {
+              if (!editor) throw new Error(t('Plugin unavailable: ') + kind);
               const config = editor.fromDraft(draft);
               if (
                 await create(
@@ -317,7 +320,14 @@ function CustomTab({
                 ))}
             </Select>
           </label>
-          <Editor value={draft} onChange={setDraft} />
+          {Editor ? (
+            <Editor value={draft} onChange={setDraft} />
+          ) : (
+            <p>
+              {t('Plugin unavailable: ')}
+              {kind}
+            </p>
+          )}
         </fieldset>
         {error && (
           <p className="error" role="alert">
@@ -328,7 +338,7 @@ function CustomTab({
           <Button type="button" disabled={busy} onClick={dismiss}>
             {t('Cancel')}
           </Button>
-          <Button disabled={disabled || busy || !name.trim()}>{t('Create tab')}</Button>
+          <Button disabled={disabled || busy || !name.trim() || !editor}>{t('Create tab')}</Button>
         </div>
       </form>
     </Dialog>

@@ -85,16 +85,26 @@ pub fn parse(text: &str) -> Result<Vec<Action>, String> {
 }
 
 pub fn parse_config(text: &str) -> Result<Config, String> {
-    parse_config_policy(text, false)
+    parse_config_with_catalog(text, &crate::plugins::Catalog::default())
 }
 
 // Missing plugin actions remain opaque when reading existing project files.
 // Saving edited YAML still requires all configurations to be validated.
 pub fn parse_project_config(text: &str) -> Result<Config, String> {
-    parse_config_policy(text, true)
+    parse_config_policy(text, true, &crate::plugins::Catalog::default())
 }
 
-fn parse_config_policy(text: &str, allow_unavailable: bool) -> Result<Config, String> {
+pub fn parse_config_with_catalog(
+    text: &str,
+    catalog: &crate::plugins::Catalog,
+) -> Result<Config, String> {
+    parse_config_policy(text, false, catalog)
+}
+fn parse_config_policy(
+    text: &str,
+    allow_unavailable: bool,
+    catalog: &crate::plugins::Catalog,
+) -> Result<Config, String> {
     if text.len() as u64 > MAX_BYTES {
         return Err("Configuration exceeds 64 KiB".into());
     }
@@ -122,13 +132,13 @@ fn parse_config_policy(text: &str, allow_unavailable: bool) -> Result<Config, St
         }
         if allow_unavailable
             && template.kind != "command"
-            && !crate::plugins::available(&template.kind, template.config_version)
+            && !catalog.available(&template.kind, template.config_version)
         {
             continue;
         }
         if template.kind != "command" {
-            crate::plugins::validate(&template.kind, template.config_version, &template.config)?;
-            if !crate::plugins::has_runtime(&template.kind) {
+            catalog.validate(&template.kind, template.config_version, &template.config)?;
+            if !catalog.has_runtime(&template.kind) {
                 continue;
             }
         }
@@ -228,11 +238,20 @@ pub fn load_project_with(
     directory: &Path,
     id: u64,
 ) -> Result<Vec<Action>, String> {
+    load_project_with_catalog(&crate::plugins::Catalog::default(), system, directory, id)
+}
+
+pub fn load_project_with_catalog(
+    catalog: &crate::plugins::Catalog,
+    system: &crate::system::SystemServices,
+    directory: &Path,
+    id: u64,
+) -> Result<Vec<Action>, String> {
     let path = project_path(directory, id);
     let result = (|| {
         if !path.exists() {
             let seed = read_default_yaml_with(system, directory)?;
-            let mut config = parse_project_config(&seed)?;
+            let mut config = parse_config_policy(&seed, true, catalog)?;
             let seed = if config.appearance.take().is_some() {
                 serde_yaml_ng::to_string(&config).map_err(|error| error.to_string())?
             } else {
@@ -249,7 +268,7 @@ pub fn load_project_with(
                 Err(error) => return Err(error.to_string()),
             }
         }
-        parse_project_config(&read_config(&path)?).map(|config| config.actions)
+        parse_config_policy(&read_config(&path)?, true, catalog).map(|config| config.actions)
     })();
     result.map_err(|error| format!("{}: {error}", path.display()))
 }
@@ -273,6 +292,7 @@ pub fn read_project_yaml_with(
     read_config(&path).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+#[cfg(test)]
 pub fn save_project_yaml_with(
     files: &dyn crate::system::SystemFiles,
     directory: &Path,
@@ -283,6 +303,22 @@ pub fn save_project_yaml_with(
         return Err("Appearance belongs in the global configuration, not project actions".into());
     }
     save_yaml_with(files, &project_path(directory, id), text)
+}
+
+pub fn save_project_yaml_with_catalog(
+    catalog: &crate::plugins::Catalog,
+    files: &dyn crate::system::SystemFiles,
+    directory: &Path,
+    id: u64,
+    text: &str,
+) -> Result<(), String> {
+    if parse_config_with_catalog(text, catalog)?
+        .appearance
+        .is_some()
+    {
+        return Err("Appearance belongs in the global configuration, not project actions".into());
+    }
+    save_yaml_with_catalog(catalog, files, &project_path(directory, id), text)
 }
 
 pub fn read_default_yaml_with(
@@ -306,6 +342,7 @@ pub fn read_default_yaml_with(
     read_config(&path)
 }
 
+#[cfg(test)]
 pub fn save_default_yaml_with(
     files: &dyn crate::system::SystemFiles,
     directory: &Path,
@@ -314,12 +351,30 @@ pub fn save_default_yaml_with(
     save_yaml_with(files, &directory.join("actions.yaml"), text)
 }
 
+pub fn save_default_yaml_with_catalog(
+    catalog: &crate::plugins::Catalog,
+    files: &dyn crate::system::SystemFiles,
+    directory: &Path,
+    text: &str,
+) -> Result<(), String> {
+    save_yaml_with_catalog(catalog, files, &directory.join("actions.yaml"), text)
+}
+
 fn save_yaml_with(
     files: &dyn crate::system::SystemFiles,
     path: &Path,
     text: &str,
 ) -> Result<(), String> {
-    parse(text)?;
+    save_yaml_with_catalog(&crate::plugins::Catalog::default(), files, path, text)
+}
+
+fn save_yaml_with_catalog(
+    catalog: &crate::plugins::Catalog,
+    files: &dyn crate::system::SystemFiles,
+    path: &Path,
+    text: &str,
+) -> Result<(), String> {
+    parse_config_with_catalog(text, catalog)?;
     let parent = path.parent().unwrap();
     std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let stamp = std::time::SystemTime::now()

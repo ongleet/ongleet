@@ -68,10 +68,11 @@ impl SessionRegistry {
             return Err("Open this tab definition before starting it".into());
         }
         let tab = session.tabs.iter().find(|t| t.id == tab_id).unwrap();
-        if !crate::plugins::has_runtime(&tab.kind) {
+        if !self.plugins.has_runtime(&tab.kind) {
             return Err("This tab is not a terminal".into());
         }
-        crate::plugins::validate(&tab.kind, tab.config_version, &tab.config)?;
+        self.plugins
+            .validate(&tab.kind, tab.config_version, &tab.config)?;
         let config: super::TabConfig =
             serde_json::from_value(tab.config.clone()).map_err(|e| e.to_string())?;
         let (mut executable, mut args) = if let Some(command) = &config.shell_command {

@@ -77,6 +77,7 @@ pub struct Snapshot {
 
 // Durable definitions are separate from open tabs and native PTY resources.
 pub struct SessionRegistry {
+    pub(crate) plugins: crate::plugins::Catalog,
     pub(crate) system: crate::system::SystemServices,
     data_directory: Option<std::path::PathBuf>,
     pub(crate) actions_directory: Option<std::path::PathBuf>,
@@ -104,6 +105,10 @@ impl SessionRegistry {
         let (workspace, persistence) =
             WorkspacePersistence::open(directory, system.files.as_ref())?;
         let registry = Self {
+            plugins: crate::plugins::Catalog::open(
+                &directory.join("plugins"),
+                system.files.clone(),
+            )?,
             system,
             data_directory: Some(directory.to_path_buf()),
             workspace,
@@ -146,11 +151,17 @@ impl SessionRegistry {
             .ok_or("Create a project first")?;
         self.project(group)?;
         // Validate the YAML before changing metadata. Each opening owns its copy.
-        let action = crate::actions::load_project_with(&self.system, config_directory, group)?
-            .into_iter()
-            .find(|action| crate::plugins::has_runtime(&action.kind))
-            .ok_or("Project needs a terminal action to initialize a session")?;
-        crate::plugins::validate(&action.kind, action.config_version, &action.config)?;
+        let action = crate::actions::load_project_with_catalog(
+            &self.plugins,
+            &self.system,
+            config_directory,
+            group,
+        )?
+        .into_iter()
+        .find(|action| self.plugins.has_runtime(&action.kind))
+        .ok_or("Project needs a terminal action to initialize a session")?;
+        self.plugins
+            .validate(&action.kind, action.config_version, &action.config)?;
         self.insert_session(
             group,
             name,
@@ -1083,6 +1094,7 @@ impl SessionRegistry {
 impl Default for SessionRegistry {
     fn default() -> Self {
         Self {
+            plugins: Default::default(),
             system: crate::system::services(),
             data_directory: Default::default(),
             actions_directory: Default::default(),

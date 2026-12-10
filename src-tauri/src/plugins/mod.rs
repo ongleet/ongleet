@@ -1,6 +1,7 @@
-//! Declarative registration for trusted, bundled JavaScript plugins.
-mod catalog;
-pub use catalog::catalog;
+mod external;
+pub use external::Catalog;
+// Declarative registration for trusted JavaScript plugins.
+pub mod catalog;
 
 include!(concat!(env!("OUT_DIR"), "/plugin_manifests.rs"));
 pub fn manifests() -> Vec<serde_json::Value> {
@@ -8,36 +9,6 @@ pub fn manifests() -> Vec<serde_json::Value> {
         .iter()
         .map(|text| serde_json::from_str(text).expect("bundled manifest"))
         .collect()
-}
-pub fn manifest(kind: &str) -> Option<serde_json::Value> {
-    manifests()
-        .into_iter()
-        .find(|m| m["id"] == kind && m["sdkVersion"] == 1)
-}
-pub fn available(kind: &str, version: u32) -> bool {
-    manifest(kind).is_some_and(|m| m["configVersion"] == version)
-}
-pub fn has_runtime(kind: &str) -> bool {
-    manifest(kind).is_some_and(|m| m["runtime"] == "pty")
-}
-pub fn validate(kind: &str, version: u32, config: &serde_json::Value) -> Result<(), String> {
-    let manifest = manifest(kind).ok_or_else(|| format!("Plugin unavailable: {kind}"))?;
-    if manifest["configVersion"] != version {
-        return Err(format!(
-            "Unsupported {kind} configuration version {version}"
-        ));
-    }
-    if serde_json::to_vec(config).map_err(|e| e.to_string())?.len() > 65_536 {
-        return Err("Plugin configuration exceeds 64 KiB".into());
-    }
-    validate_schema(config, &manifest["configSchema"])?;
-    // Runtime launch requests always receive the core's full semantic validation.
-    if has_runtime(kind) {
-        serde_json::from_value::<crate::core::pty::TabConfig>(config.clone())
-            .map_err(|e| e.to_string())?
-            .validate()?;
-    }
-    Ok(())
 }
 pub fn validate_schema(
     value: &serde_json::Value,
@@ -116,29 +87,6 @@ pub fn validate_schema(
     }
     Ok(())
 }
-pub fn initialize(
-    kind: &str,
-    mut config: serde_json::Value,
-    directory: &str,
-) -> Result<serde_json::Value, String> {
-    let manifest = manifest(kind).ok_or("Plugin unavailable")?;
-    if let Some(defaults) = manifest["defaults"].as_object() {
-        let object = config
-            .as_object_mut()
-            .ok_or("Plugin configuration must be an object")?;
-        for (key, value) in defaults {
-            object.entry(key.clone()).or_insert_with(|| value.clone());
-        }
-    }
-    if let Some(defaults) = manifest["contextDefaults"].as_object() {
-        for (key, source) in defaults {
-            if config[key].is_null() && source == "session.directory" {
-                config[key] = directory.into();
-            }
-        }
-    }
-    Ok(config)
-}
 #[derive(Default)]
 pub struct Job {
     pub cancel: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -195,4 +143,78 @@ mod settings_tests {
         .is_err());
         validate("files", 1, &json!({"browserPreferences": null})).unwrap();
     }
+}
+
+impl Catalog {
+    pub fn manifest(&self, kind: &str) -> Option<serde_json::Value> {
+        self.manifests()
+            .into_iter()
+            .find(|m| m["id"] == kind && m["sdkVersion"] == 1)
+    }
+    pub fn available(&self, kind: &str, version: u32) -> bool {
+        self.manifest(kind)
+            .is_some_and(|m| m["configVersion"] == version)
+    }
+    pub fn has_runtime(&self, kind: &str) -> bool {
+        self.manifest(kind).is_some_and(|m| m["runtime"] == "pty")
+    }
+    pub fn validate(
+        &self,
+        kind: &str,
+        version: u32,
+        config: &serde_json::Value,
+    ) -> Result<(), String> {
+        let manifest = self
+            .manifest(kind)
+            .ok_or_else(|| format!("Plugin unavailable: {kind}"))?;
+        if manifest["configVersion"] != version {
+            return Err(format!(
+                "Unsupported {kind} configuration version {version}"
+            ));
+        }
+        if serde_json::to_vec(config).map_err(|e| e.to_string())?.len() > 65_536 {
+            return Err("Plugin configuration exceeds 64 KiB".into());
+        }
+        validate_schema(config, &manifest["configSchema"])?;
+        // Runtime launch requests always receive the core's full semantic validation.
+        if self.has_runtime(kind) {
+            serde_json::from_value::<crate::core::pty::TabConfig>(config.clone())
+                .map_err(|e| e.to_string())?
+                .validate()?;
+        }
+        Ok(())
+    }
+    pub fn initialize(
+        &self,
+        kind: &str,
+        mut config: serde_json::Value,
+        directory: &str,
+    ) -> Result<serde_json::Value, String> {
+        let manifest = self.manifest(kind).ok_or("Plugin unavailable")?;
+        if let Some(defaults) = manifest["defaults"].as_object() {
+            let object = config
+                .as_object_mut()
+                .ok_or("Plugin configuration must be an object")?;
+            for (key, value) in defaults {
+                object.entry(key.clone()).or_insert_with(|| value.clone());
+            }
+        }
+        if let Some(defaults) = manifest["contextDefaults"].as_object() {
+            for (key, source) in defaults {
+                if config[key].is_null() && source == "session.directory" {
+                    config[key] = directory.into();
+                }
+            }
+        }
+        Ok(config)
+    }
+}
+
+#[cfg(test)]
+pub fn manifest(kind: &str) -> Option<serde_json::Value> {
+    Catalog::default().manifest(kind)
+}
+#[cfg(test)]
+pub fn validate(kind: &str, version: u32, config: &serde_json::Value) -> Result<(), String> {
+    Catalog::default().validate(kind, version, config)
 }

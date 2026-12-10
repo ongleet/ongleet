@@ -28,6 +28,16 @@ use tauri::{Emitter, Manager, State};
 use terminal_session::Status;
 
 #[tauri::command]
+fn installed_plugins(state: State<AppRegistry>) -> Result<serde_json::Value, String> {
+    Ok(serde_json::json!(state
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .plugins
+        .installed()))
+}
+
+#[tauri::command]
 fn platform_capabilities(
     services: State<'_, system::SystemServices>,
 ) -> system::PlatformCapabilities {
@@ -55,12 +65,14 @@ fn actions(
     state: State<AppRegistry>,
     session_id: u64,
 ) -> Result<Vec<actions::Action>, String> {
-    let group = state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .session_project(session_id)?;
-    actions::load_project_with(&services, &services.paths.config_directory()?, group)
+    let registry = state.0.lock().map_err(|e| e.to_string())?;
+    let group = registry.session_project(session_id)?;
+    actions::load_project_with_catalog(
+        &registry.plugins,
+        &services,
+        &services.paths.config_directory()?,
+        group,
+    )
 }
 
 #[tauri::command]
@@ -71,7 +83,12 @@ fn project_config(
 ) -> Result<String, String> {
     state.0.lock().map_err(|e| e.to_string())?.project(id)?;
     let directory = services.paths.config_directory()?;
-    actions::load_project_with(&services, &directory, id)?;
+    actions::load_project_with_catalog(
+        &state.0.lock().map_err(|e| e.to_string())?.plugins,
+        &services,
+        &directory,
+        id,
+    )?;
     Ok(actions::project_path(&directory, id)
         .to_string_lossy()
         .into())
@@ -96,7 +113,8 @@ fn save_project_actions(
 ) -> Result<(), String> {
     let registry = state.0.lock().map_err(|e| e.to_string())?;
     registry.project(id)?;
-    actions::save_project_yaml_with(
+    actions::save_project_yaml_with_catalog(
+        &registry.plugins,
         services.files.as_ref(),
         &services.paths.config_directory()?,
         id,
@@ -121,10 +139,12 @@ fn default_config(services: State<'_, system::SystemServices>) -> Result<String,
 
 #[tauri::command]
 fn save_default_actions(
+    state: State<AppRegistry>,
     services: State<'_, system::SystemServices>,
     yaml: String,
 ) -> Result<(), String> {
-    actions::save_default_yaml_with(
+    actions::save_default_yaml_with_catalog(
+        &state.0.lock().map_err(|e| e.to_string())?.plugins,
         services.files.as_ref(),
         &services.paths.config_directory()?,
         &yaml,
@@ -132,13 +152,15 @@ fn save_default_actions(
 }
 
 #[tauri::command]
-fn parse_actions(yaml: String) -> Result<actions::Config, String> {
-    actions::parse_config(&yaml)
+fn parse_actions(state: State<AppRegistry>, yaml: String) -> Result<actions::Config, String> {
+    actions::parse_config_with_catalog(&yaml, &state.0.lock().map_err(|e| e.to_string())?.plugins)
 }
 
 #[tauri::command]
-fn format_actions(config: actions::Config) -> Result<String, String> {
-    actions::format(config)
+fn format_actions(state: State<AppRegistry>, config: actions::Config) -> Result<String, String> {
+    let yaml = serde_yaml_ng::to_string(&config).map_err(|e| e.to_string())?;
+    actions::parse_config_with_catalog(&yaml, &state.0.lock().map_err(|e| e.to_string())?.plugins)?;
+    Ok(yaml)
 }
 
 #[tauri::command]
@@ -657,6 +679,27 @@ fn run(services: system::SystemServices) -> Result<(), String> {
     services
         .desktop
         .configure_builder(tauri::Builder::default())
+        .register_uri_scheme_protocol("ongleet-plugin", |context, request| {
+            let result = context
+                .app_handle()
+                .state::<AppRegistry>()
+                .0
+                .lock()
+                .map_err(|e| e.to_string())
+                .and_then(|registry| registry.plugins.asset(request.uri().path()));
+            match result {
+                Ok((bytes, mime)) => tauri::http::Response::builder()
+                    .header("Content-Type", mime)
+                    .header("Access-Control-Allow-Origin", "*")
+                    .header("Cache-Control", "no-store")
+                    .body(bytes)
+                    .unwrap(),
+                Err(_) => tauri::http::Response::builder()
+                    .status(404)
+                    .body(Vec::new())
+                    .unwrap(),
+            }
+        })
         .manage(services.clone())
         .manage(AppRegistry(Arc::new(Mutex::new(registry))))
         .manage(Lifecycle::default())
@@ -709,6 +752,7 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            installed_plugins,
             platform_capabilities,
             archives,
             archive_tab,

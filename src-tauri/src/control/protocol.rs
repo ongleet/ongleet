@@ -124,6 +124,24 @@ pub enum Command {
         operation: String,
         args: Value,
     },
+    PluginInstall {
+        path: String,
+        #[serde(default)]
+        replace: bool,
+    },
+    PluginList,
+    PluginInspect {
+        id: String,
+    },
+    PluginRemove {
+        id: String,
+    },
+    TabCreateKind {
+        session_id: u64,
+        kind: String,
+        name: Option<String>,
+        config: Value,
+    },
     TabTypes,
     TabActions {
         session_id: u64,

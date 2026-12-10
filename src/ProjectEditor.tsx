@@ -1,3 +1,4 @@
+import { usePluginCatalog } from './plugins';
 import { AppearanceSettings } from './AppearanceSettings';
 import {
   applyApplicationAppearance,
@@ -77,6 +78,7 @@ export function ProjectEditor({
   dismiss: () => void;
   externalError: string;
 }) {
+  usePluginCatalog();
   const dialog = useRef<HTMLDialogElement>(null);
   const [name, setName] = useState(project?.name ?? '');
   const [directory, setDirectory] = useState(project?.rootDirectory ?? initialDirectory);

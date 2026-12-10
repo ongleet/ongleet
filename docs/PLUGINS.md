@@ -531,3 +531,96 @@ their existing behavior.
 `approval`, `idle`, `stopped`) from the runtime snapshot. It is observational
 agent activity, not request completion. `storage.subscribe` metadata events
 allow consumers to refresh it without polling.
+
+## Install an external tab without restarting Ongleet
+
+External plugins are trusted local JavaScript with the same SDK as bundled tabs.
+They are available to every project in the running instance. They can access any
+native service declared in their capabilities. Capability and attachment checks
+are retained, but do not sandbox JavaScript. Install code you trust. No installer
+script, download, dependency installation or compilation runs inside Ongleet.
+
+The independently buildable [local counter example](../examples/tab-plugin/)
+uses the host's React and SDK context, persistent storage and a discoverable state
+interaction. Build it with Node on your development machine:
+
+```bash
+cd examples/tab-plugin
+mise exec -- npm install
+mise exec -- npm run build
+ongleet plugin install "$(realpath dist)"
+ongleet plugin list --json
+ongleet plugin inspect local-counter --json
+ongleet tab types --json
+ongleet tab create --kind local-counter --config '{"caption":"My counter"}'
+```
+
+Run the CLI inside an Ongleet terminal to target that instance and inherit the
+session ID. Outside Ongleet, use the same instance data environment and pass
+`--session SESSION_ID` to `tab create`. Creation preserves your current selection;
+use `ongleet tab select TAB_ID` to reveal the new tab. **Custom tab…** and action
+editors discover installed types automatically, without a WebView reload. Existing
+unrelated tabs remain mounted.
+
+A package directory contains `manifest.json`, one standalone ESM `.js` entrypoint,
+a required SVG icon and an optional CSS file named by `stylesheet`. Bundle all
+runtime dependencies into that module; it must not bundle React or the Ongleet
+SDK. Ongleet needs no Node installation to execute the result. Resource paths
+contain only ASCII letters, digits, `/`, `.`, `_` and `-`; absolute paths, `..`,
+symlinks and missing files are rejected. Only the declared files are copied and
+served. The manifest is limited to 64 KiB, declared files together to 16 MiB,
+and the installed catalog to 512 KiB. Prefix CSS selectors as the example does;
+styles share the host document.
+
+Reuse the bundled manifest contract and add `packageVersion: 1`. This package
+format version is independent of `sdkVersion: 1` and your positive
+`configVersion`. External packages support tabs only; `runtime` declarations
+are rejected. Schemas use the documented SDK subset; unsupported schema keywords
+are rejected. The default export is a synchronous factory:
+
+```js
+export default function createPlugin({ React, sdk }) {
+  // Use React.createElement or compile JSX against this injected React instance.
+  // sdk contains the host's public exports, including useSdk and useTabInteractions.
+  return { Content, ConfigurationEditor, toDraft, fromDraft };
+}
+```
+
+The returned contract also supports the existing optional lifecycle/settings
+exports. `Content` receives the same props as a bundled tab and must respect
+`visible`; use `background: true` in the manifest for work that starts before
+first visibility. SDK attachments, cancellation and close cleanup are unchanged.
+Import/factory/render errors display inside the affected tab. Configuration
+editor rendering also has an error boundary. ESM modules must be autonomous:
+remote scripts and `eval` are not enabled.
+
+To update or remove a plugin, close **all** its tabs, including those in hidden
+sessions. CLI `tab close` retains the saved definition. Then run:
+
+```bash
+ongleet plugin install /absolute/path/to/dist --replace
+ongleet plugin remove local-counter
+```
+
+Replacement requires `--replace`, preserves `configVersion` and validates all
+active saved tab configurations against the new schema. Configuration migration
+is not provided. Concurrent opening and replacement/removal serialize through the
+instance registry; an open tab returns `busy`. Removal retains definitions,
+configuration, namespaces and archives. Reinstall a compatible package and use
+`tab open TAB_ID` to recover them. Archives are not rewritten or migrated.
+
+Packages are copied beneath the instance's private data directory in `plugins/`.
+Versioned `ongleet-plugin` URLs serve only resources listed by a validated active
+revision. The app writes and flushes a staged revision before atomically replacing
+`active.json`; staging directories and unpublished revisions are ignored after an
+interruption. Old revision directories may remain on disk and are never served
+once inactive. Source edits have no effect until another install. `mise run dev`
+uses separate development data directories, so its installs do not affect the
+normal app.
+
+For diagnostics, inspect the manifest/revision with `plugin inspect`, then check
+the affected tab's error. Enable the existing diagnostics with `ONGLEET_DEBUG=1`
+when launching the GUI. A failed import commonly indicates an unbundled dependency,
+invalid ESM, a duplicated React import, or an incompatible factory contract.
+Native Linux development and bundled-resource acceptance evidence, plus platform
+limitations, belong in [validation](VALIDATION.md).

@@ -107,7 +107,7 @@ impl SessionRegistry {
                             .tabs()
                             .iter()
                             .filter(|tab| {
-                                crate::plugins::has_runtime(&tab.kind)
+                                self.plugins.has_runtime(&tab.kind)
                                     && tab.is_open
                                     && tab.resume_on_start
                             })
@@ -120,7 +120,7 @@ impl SessionRegistry {
 
     pub(super) fn capture_restart_flags(&mut self, tabs: &mut [PluginTab]) {
         for tab in tabs {
-            if crate::plugins::has_runtime(&tab.kind) {
+            if self.plugins.has_runtime(&tab.kind) {
                 tab.resume_on_start = tab.is_open
                     && match self.runtime.terminals.get_mut(&tab.id) {
                         Some(terminal) => terminal.status().is_ok_and(|status| {

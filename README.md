@@ -6,7 +6,7 @@ Ongleet combines terminals, files, diffs, notes and pull request status in a nat
 Linux workspace. Use the GUI, let an agent drive through the CLI, or use both.
 
 Agents use the CLI to organize projects and sessions, configure tabs, inspect state
-and run plugin actions. GUI and CLI control the same workspace.
+and run plugin actions. Agents can also build and [install trusted local tab plugins](docs/PLUGINS.md#install-an-external-tab-without-restarting-ongleet) without rebuilding or restarting Ongleet. GUI and CLI control the same workspace.
 
 [Get started](#get-started) · [CLI workflow](#let-your-agent-drive) ·
 [Architecture](#built-for-continuity-and-control) · [User guide with screenshots](docs/USER_GUIDE.md)
@@ -214,7 +214,7 @@ Packages depend on the build host's system libraries; see
 
 - [Illustrated user guide](docs/USER_GUIDE.md): first workspace, every main tool, settings and recovery.
 - [Usage reference](docs/USAGE.md): project actions, YAML, archives, CLI, shortcuts and troubleshooting.
-- [Plugin development](docs/PLUGINS.md): bundled plugins, SDK, schemas and agent interactions.
+- [Plugin development](docs/PLUGINS.md): bundled and installable plugins, SDK, schemas and agent interactions.
 - [Architecture](docs/STACK.md): runtime boundaries, persistence and bounded transport.
 - [Engineering](docs/ENGINEERING.md): code map, invariants and check commands.
 - [Native validation](docs/VALIDATION.md): tested behavior, reproduction steps and remaining limitations. Engine tests and builds alone do not certify desktop behavior.

@@ -81,7 +81,7 @@ impl SessionRegistry {
         if name.is_empty() {
             return Err("Tab name is required".into());
         }
-        crate::plugins::validate(&kind, config_version, &config)?;
+        self.plugins.validate(&kind, config_version, &config)?;
         let directory = &self
             .workspace
             .sessions
@@ -89,8 +89,8 @@ impl SessionRegistry {
             .find(|s| s.id == session_id)
             .ok_or("Session is unavailable")?
             .base_directory;
-        let config = crate::plugins::initialize(&kind, config, directory)?;
-        let auto_start = crate::plugins::has_runtime(&kind);
+        let config = self.plugins.initialize(&kind, config, directory)?;
+        let auto_start = self.plugins.has_runtime(&kind);
         let session = self
             .workspace
             .sessions
@@ -213,13 +213,15 @@ impl SessionRegistry {
         id: u64,
         config: serde_json::Value,
     ) -> Result<Snapshot, String> {
+        self.ensure_tab_available(id)?;
         let tab = self
-            .tab_session_mut(id)?
+            .tab_session(id)?
             .tabs
             .iter()
             .find(|t| t.id == id)
             .unwrap();
-        crate::plugins::validate(&tab.kind, tab.config_version, &config)?;
+        self.plugins
+            .validate(&tab.kind, tab.config_version, &config)?;
         if tab.config == config {
             return Ok(self.snapshot());
         }
@@ -257,13 +259,15 @@ impl SessionRegistry {
     }
 
     pub fn open_tab(&mut self, id: u64) -> Result<Snapshot, String> {
-        let session = self.tab_session_mut(id)?;
+        self.ensure_tab_available(id)?;
+        let session = self.tab_session(id)?;
         let tab = session.tabs.iter().find(|tab| tab.id == id).unwrap();
-        crate::plugins::validate(&tab.kind, tab.config_version, &tab.config)?;
+        self.plugins
+            .validate(&tab.kind, tab.config_version, &tab.config)?;
         if tab.is_open {
             return Ok(self.snapshot());
         }
-        let resume_on_start = crate::plugins::has_runtime(&tab.kind);
+        let resume_on_start = self.plugins.has_runtime(&tab.kind);
         let mut opened = session.clone();
         let tab = opened.tabs.iter_mut().find(|tab| tab.id == id).unwrap();
         tab.is_open = true;
@@ -394,7 +398,7 @@ impl Session {
 impl SessionRegistry {
     pub fn runtime_tab(&self, id: u64) -> Result<&PluginTab, String> {
         let tab = self.open_plugin_tab(id)?;
-        if !crate::plugins::has_runtime(&tab.kind) {
+        if !self.plugins.has_runtime(&tab.kind) {
             return Err("Tab has no PTY runtime".into());
         }
         Ok(tab)
@@ -408,7 +412,8 @@ impl SessionRegistry {
             .flat_map(|s| &s.tabs)
             .find(|t| t.id == id && t.is_open)
             .ok_or("Open tab is unavailable")?;
-        crate::plugins::validate(&tab.kind, tab.config_version, &tab.config)?;
+        self.plugins
+            .validate(&tab.kind, tab.config_version, &tab.config)?;
         Ok(tab)
     }
 }

@@ -2,8 +2,17 @@ import { agentQueues, attachAgentQueues } from '../components/agent-queue-servic
 import { t } from '../i18n';
 import { Button, Dialog, Select, TabPanel } from '../components/Controls';
 import { listen } from '@tauri-apps/api/event';
-import { invoke } from '@tauri-apps/api/core';
-import { useEffect, useState, type ComponentType } from 'react';
+import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import * as React from 'react';
+import * as publicSdk from '../sdk';
+import {
+  Component,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+  type ComponentType,
+  type ReactNode,
+} from 'react';
 import { createSdk } from '../sdk/transport';
 import { SdkContext, type PluginSdk } from '../sdk';
 import type { PluginContentProps } from './types';
@@ -59,12 +68,147 @@ export const plugins: TabPlugin[] = Object.entries(manifests).flatMap(
       : [];
   },
 );
+type InstalledPackage = {
+  manifest: {
+    id: string;
+    label: string;
+    configVersion: number;
+    capabilities: string[];
+    entrypoint: string;
+    icon: string;
+    stylesheet?: string;
+  };
+  revision: string;
+};
+const bundledCount = plugins.length;
+const installed = new Map<
+  string,
+  { revision: string; plugin: TabPlugin; style?: HTMLLinkElement }
+>();
+const catalogListeners = new Set<() => void>();
+let catalogVersion = 0;
+export function usePluginCatalog() {
+  useSyncExternalStore(
+    (listener) => {
+      catalogListeners.add(listener);
+      return () => {
+        catalogListeners.delete(listener);
+      };
+    },
+    () => catalogVersion,
+  );
+}
+let refreshQueue = Promise.resolve();
+/** Serialize catalog refreshes and keep unchanged component identities mounted. */
+export function refreshInstalledPlugins(): Promise<void> {
+  refreshQueue = refreshQueue.catch(console.error).then(async () => {
+    const records = await invoke<InstalledPackage[]>('installed_plugins');
+    const next = new Map<
+      string,
+      { revision: string; plugin: TabPlugin; style?: HTMLLinkElement }
+    >();
+    for (const { manifest, revision } of records) {
+      const previous = installed.get(manifest.id);
+      if (previous?.revision === revision) {
+        next.set(manifest.id, previous);
+        continue;
+      }
+      const url = (file: string) => `${convertFileSrc(revision, 'ongleet-plugin')}/${file}`;
+      let contract: Omit<TabPlugin, 'id' | 'label' | 'icon' | 'configVersion'>;
+      try {
+        const module = (await import(/* @vite-ignore */ url(manifest.entrypoint))) as {
+          default: (host: { React: typeof React; sdk: typeof publicSdk }) => typeof contract;
+        };
+        if (typeof module.default !== 'function')
+          throw new Error('Plugin must export a default factory');
+        contract = module.default({ React, sdk: publicSdk });
+        if (
+          !contract ||
+          !contract.Content ||
+          !contract.ConfigurationEditor ||
+          typeof contract.toDraft !== 'function' ||
+          typeof contract.fromDraft !== 'function'
+        )
+          throw new Error('Invalid plugin factory contract');
+      } catch (error) {
+        const message = String(error);
+        contract = {
+          Content: () => {
+            throw new Error(message);
+          },
+          ConfigurationEditor: () => <p role="alert">{message}</p>,
+          toDraft: (config) => JSON.stringify(config),
+          fromDraft: JSON.parse,
+        };
+      }
+      let style: HTMLLinkElement | undefined;
+      if (manifest.stylesheet) {
+        style = document.createElement('link');
+        style.rel = 'stylesheet';
+        style.href = url(manifest.stylesheet);
+        document.head.append(style);
+      }
+      next.set(manifest.id, {
+        revision,
+        style,
+        plugin: {
+          ...contract,
+          ...manifest,
+          ConfigurationEditor: (props) => (
+            <PluginErrorBoundary>
+              <contract.ConfigurationEditor {...props} />
+            </PluginErrorBoundary>
+          ),
+          icon: url(manifest.icon),
+        },
+      });
+    }
+    for (const [id, old] of installed) if (next.get(id) !== old) old.style?.remove();
+    installed.clear();
+    for (const [id, record] of next) installed.set(id, record);
+    plugins.splice(
+      bundledCount,
+      plugins.length - bundledCount,
+      ...Array.from(next.values(), ({ plugin }) => plugin),
+    );
+    catalogVersion++;
+    for (const listener of catalogListeners) listener();
+  });
+  return refreshQueue;
+}
+// Register first to catch installations racing the initial discovery request.
+if ('__TAURI_INTERNALS__' in window) {
+  void listen('plugins-changed', () => {
+    void refreshInstalledPlugins().catch(console.error);
+  })
+    .then(() => refreshInstalledPlugins())
+    .catch(console.error);
+}
+class PluginErrorBoundary extends Component<
+  { children: ReactNode; hidden?: boolean },
+  { error: string }
+> {
+  state = { error: '' };
+  static getDerivedStateFromError(error: unknown) {
+    return { error: String(error) };
+  }
+  render() {
+    return this.state.error ? (
+      <p role="alert" hidden={this.props.hidden}>
+        {this.state.error}
+      </p>
+    ) : (
+      this.props.children
+    );
+  }
+}
 export async function flushPlugins(quitting = false) {
   if (quitting) await agentQueues().shutdown();
   await Promise.all(plugins.map((plugin) => plugin.beforeQuit?.()));
 }
 type HostProps = PluginContentProps & { reportTitle: (id: number, title: string | null) => void };
 export function TabHost(props: HostProps) {
+  usePluginCatalog();
   const plugin = plugins.find((plugin) => plugin.id === props.tab.kind);
   const onDemand =
     props.tab.kind === 'terminal' &&
@@ -104,7 +248,14 @@ export function TabHost(props: HostProps) {
   // Once attached, retain the same SDK and content until explicit tab closure.
   if (!activated && !requested) return null;
   if (plugin && plugin.configVersion === props.tab.configVersion)
-    return <AttachedPlugin key={props.tab.id} plugin={plugin} props={props} />;
+    return (
+      <PluginErrorBoundary
+        hidden={!props.visible}
+        key={`${props.tab.id}-${installed.get(plugin.id)?.revision ?? 'bundled'}`}
+      >
+        <AttachedPlugin plugin={plugin} props={props} />
+      </PluginErrorBoundary>
+    );
   return (
     <TabPanel
       id={`tab-panel-${props.tab.id}`}
@@ -235,6 +386,7 @@ function AttachedPlugin({ plugin, props }: { plugin: TabPlugin; props: HostProps
 }
 
 export function PluginIcon({ kind }: { kind: string }) {
+  usePluginCatalog();
   const plugin = plugins.find((plugin) => plugin.id === kind);
   return plugin ? (
     <span

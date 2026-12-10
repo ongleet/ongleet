@@ -595,3 +595,68 @@ fn layout_parser_accepts_two_groups_and_rejects_unknown_direction() {
     ]))
     .is_err());
 }
+
+#[test]
+fn external_package_commands_and_direct_creation_are_strict() {
+    let package = std::env::temp_dir().join("package");
+    assert!(matches!(
+        parse(args(&[
+            "plugin",
+            "install",
+            package.to_str().unwrap(),
+            "--replace",
+            "--json"
+        ]))
+        .unwrap(),
+        Invocation::Request(Command::PluginInstall { replace: true, .. })
+    ));
+    assert!(
+        matches!(parse(args(&["plugin", "inspect", "local-counter", "--json"])).unwrap(), Invocation::Request(Command::PluginInspect { id }) if id == "local-counter")
+    );
+    assert!(matches!(
+        parse(args(&["plugin", "list", "--json"])).unwrap(),
+        Invocation::Request(Command::PluginList)
+    ));
+    assert!(matches!(
+        parse(args(&["plugin", "remove", "local-counter"])).unwrap(),
+        Invocation::Request(Command::PluginRemove { .. })
+    ));
+    assert!(matches!(
+        parse(args(&[
+            "tab",
+            "create",
+            "--session",
+            "5",
+            "--kind",
+            "local-counter",
+            "--config",
+            "{}"
+        ]))
+        .unwrap(),
+        Invocation::Request(Command::TabCreateKind { session_id: 5, .. })
+    ));
+    for input in [
+        vec!["plugin", "install", "relative"],
+        vec!["plugin", "list", "--replace"],
+        vec!["plugin", "remove"],
+        vec![
+            "plugin",
+            "install",
+            "/tmp/package",
+            "--replace",
+            "--replace",
+        ],
+        vec![
+            "tab",
+            "create",
+            "--session",
+            "5",
+            "--kind",
+            "local-counter",
+            "--action",
+            "shell",
+        ],
+    ] {
+        assert!(parse(args(&input)).is_err(), "{input:?}");
+    }
+}

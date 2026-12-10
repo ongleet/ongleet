@@ -2,6 +2,10 @@ use super::{invalid, RpcError};
 
 // Keep usage and effects together so every command has useful scoped help.
 const COMMANDS: &[(&str, &str, &str)] = &[
+    ("plugin", "install PATH [--replace]", "Copy a compiled trusted local tab package into the running instance. Close all plugin tabs before replacement; configVersion must stay unchanged."),
+    ("plugin", "list", "List installed external packages and revisions."),
+    ("plugin", "inspect ID", "Read an installed package manifest and resource list."),
+    ("plugin", "remove ID", "Remove an external plugin after closing all its tabs. Saved definitions, configuration, data and archives are retained."),
     ("session", "layout ID --direction right|below|none --secondary JSON [--selected ID] [--ratio NUMBER]", "Set two tab groups in this session. Secondary is an array of open tab IDs. Ratio is 0.2 to 0.8; empty groups merge automatically. None joins all tabs."),
     ("tab", "capabilities ID", "Discover declared state/actions and attachment availability. Never opens or selects tabs."),
     ("tab", "state ID [--args JSON]", "Read compact plugin state with validated arguments. Hidden open tabs remain callable."),
@@ -12,10 +16,10 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("archive", "prune --confirm", "Permanently purge archives aged at least 30 days and retry pending cleanup. Also runs automatically at startup and when archiving. Requires --confirm for explicit CLI invocation."),
     ("session", "archive ID [--confirm]", "Archive this session and its tabs for 30 days. Stop running processes with --confirm. Equivalent to session close; working files remain untouched."),
     ("tab", "archive ID [--confirm]", "Archive a tab definition for 30 days. Stop running processes with --confirm. Equivalent to tab delete; tab close only closes the opening."),
-    ("tab", "types", "Discover built-in plugins with short descriptions and configuration field descriptions, schemas, defaults, constraints and valid JSON examples."),
+    ("tab", "types", "Discover bundled and installed plugins with short descriptions and configuration field descriptions, schemas, defaults, constraints and valid JSON examples."),
     ("tab", "actions [--session ID]", "List available tab actions for this session with action IDs, plugin kinds, versions and copied configuration. Excludes external commands and unavailable plugins."),
     ("tab", "list [--session ID]", "List all plugin tab definitions, copied configuration, openings, observed status and restart eligibility."),
-    ("tab", "create [--session ID] --action ACTION_ID [--name NAME] [--config JSON]", "Open a fresh plugin tab from a configured project action. Discover action IDs with tab actions --session ID, and configuration fields with tab types. --config replaces the complete action configuration before launch. External command actions cannot open tabs."),
+    ("tab", "create [--session ID] (--action ACTION_ID | --kind PLUGIN_ID) [--name NAME] [--config JSON]", "Open a fresh plugin tab from a configured project action, or directly from a type with --kind PLUGIN_ID. Discover action IDs with tab actions --session ID, and configuration fields with tab types. --config replaces the complete action configuration before launch. External command actions cannot open tabs."),
     ("tab", "input ID --text TEXT [--enter]", "Send literal UTF-8 text to a running terminal, optionally followed by Enter (CR). Enter waits 500ms even with empty text, so it can submit a preceding text write. Codex startup/setup rejects input before writing; complete directory trust manually and retry after idle. Maximum 8 KiB including Enter. Codex prompt text uses negotiated bracketed paste; control keys and shell input remain raw. Success means PTY write, not command completion. After timeout, inspect the terminal before retrying: input may already have arrived."),
     ("tab", "select ID", "Select an open tab without recreating plugin resources."),
     ("tab", "rename ID --name NAME", "Rename a tab definition."),
@@ -102,7 +106,7 @@ EXIT CODES
 pub(super) fn render(scope: &[String]) -> Result<String, RpcError> {
     if scope.is_empty() {
         return Ok(String::from(
-            "ongleet [--json] <resource> <command> [options]\n\nRESOURCES\n  tab         Manage plugin tabs\n  session     Manage sessions\n  project     Manage projects\n  app         Control the application\n  archive     Restore or purge archives\n\nHELP\n  ongleet tab --help                 List tab commands\n  ongleet tab create --help          Command usage and effects\n  ongleet automation --help          JSON, errors and exit codes\n  -h is an alias for --help.\n",
+            "ongleet [--json] <resource> <command> [options]\n\nRESOURCES\n  tab         Manage plugin tabs\n  plugin      Install trusted local tab packages\n  session     Manage sessions\n  project     Manage projects\n  app         Control the application\n  archive     Restore or purge archives\n\nHELP\n  ongleet tab --help                 List tab commands\n  ongleet tab create --help          Command usage and effects\n  ongleet automation --help          JSON, errors and exit codes\n  -h is an alias for --help.\n",
         ));
     }
     if scope == ["automation"] {

@@ -309,6 +309,7 @@ Checkbox-style menu items keep menu roles and button behavior.
 - Diff plugin: `src/plugins/diff/src/Content.tsx` composes the tab; `components/` owns UI,
   `hooks/` owns comparison/discussion/scroll lifecycle and SDK interactions, and root modules
   contain Git, review, comment and syntax models.
+- External tab packages: `src-tauri/src/plugins/external.rs`, instance-owned `SessionRegistry.plugins`, CLI `plugin` commands and the observable frontend catalog in `src/plugins/index.tsx`. Package publication/removal holds the registry lock across busy checks and atomic index replacement; native SDK/action/discovery validation uses that same catalog.
 - Plugin SDK/core services: `src/sdk/`, `src/plugins/*/manifest.json`, `src-tauri/src/core/`; see [plugin development](PLUGINS.md).
 - Registry/storage/actions: `src-tauri/src/session/`, `plugins/`, `storage.rs`, `migrations/`, `actions.rs`.
 - Lifecycle/control: Rust `main.rs`, `instance.rs`, `control/`, `cli/`, `bin/`. Codex: `codex.rs`, `bin/ong-codex.rs`.
@@ -331,6 +332,7 @@ Run checks appropriate to the change through mise:
 mise exec -- npm run check:host
 mise exec -- npm run build
 mise exec -- npm run check:plugins
+mise exec -- npm run check:external-plugins
 mise exec -- npm run check:system-boundaries
 mise exec -- npm run check:editor-merge
 mise exec -- npm run check:wasm

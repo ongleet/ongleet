@@ -6,6 +6,43 @@ as limitations, never passes. One passing check does not complete a stage.
 
 ## Recorded evidence
 
+On 2026-12-10, external trusted tab packages passed the frontend catalog checks,
+plugin/SDK boundaries, SDK settings checks, i18n and frontend builds. The Rust suite
+passed 296 tests across all targets, including package limits, source symlinks,
+invalid schemas/versions, bundled ID collisions, interrupted publication/recovery,
+instance separation, concurrent open/remove ordering, saved configuration checks
+and data retention. Three existing tests remain ignored; the known legacy archive
+fixture remains excluded
+(`restores_legacy_codex_archive_with_new_wrapper_and_original_association`).
+
+The independently compiled `examples/tab-plugin` passed three grouped acceptance
+checks on private Xvfb/WebKitGTK, both with embedded assets/custom protocol
+(`/tmp/ongleet-diff-native-1tp1dg1s/report.json`) and Vite development assets
+(`/tmp/ongleet-diff-native-9m6_26cy/report.json`). These runs verify installation
+from an actual Ongleet PTY, CLI discovery and direct creation, shared React/SDK
+hooks, CSS, storage and hidden-session interactions; `busy` protection, replacement,
+CSS removal, data recovery after reinstall, full process restart, and contained
+import/factory/render errors. Unrelated terminal DOM remains mounted, and both
+runs reported zero surviving owned processes. The initial development attempt
+was interrupted by Vite's first dependency optimization reload; the warmed run
+passed. A fixture also needed to wait for actual tab visibility before clicking.
+
+This is Linux embedded-resource and development evidence, not an installed Debian
+package test. Physical Wayland input, macOS and Windows protocol/CSP behavior are
+unverified. Builds do not establish those platforms' compatibility. Power-loss
+and disk hardware failures have not been simulated; interrupted revisions/index
+publication are covered with filesystem fixtures.
+
+Reproduce the external package checks after building the example and a
+native-validation GUI as described below:
+
+```bash
+mise exec -- npm run check:external-plugins
+mise exec -- npm --prefix examples/tab-plugin run build
+python3 scripts/check-diff-native.py --application /path/to/ongleet-gui \
+  --cli /path/to/ongleet --driver /usr/bin/WebKitWebDriver --external-plugins-only
+```
+
 On 2026-12-10, common OSC 7501 program status passed 287 Rust tests across all
 targets, including real-PTY capability negotiation, fragmented reports and replay
 without duplicated unread counts. Three existing tests remained ignored; the known

@@ -153,7 +153,7 @@ fn authorize(registry: &SessionRegistry, caller: Option<(u64, &str)>) -> Result<
             return Err("Caller attachment unavailable".into());
         }
         let tab = registry.open_plugin_tab(id)?;
-        if !crate::plugins::manifest(&tab.kind).is_some_and(|m| {
+        if !registry.plugins.manifest(&tab.kind).is_some_and(|m| {
             m["capabilities"]
                 .as_array()
                 .is_some_and(|c| c.iter().any(|v| v == "tabs"))
@@ -191,13 +191,13 @@ pub fn execute(
             .ok_or("Tab unavailable")?;
         let tab = session.tabs.iter().find(|t| t.id == id).unwrap();
         let identity = json!({"id":id,"sessionId":session.id,"kind":tab.kind,"name":tab.name});
-        let manifest = crate::plugins::manifest(&tab.kind).unwrap_or(Value::Null);
+        let manifest = registry.plugins.manifest(&tab.kind).unwrap_or(Value::Null);
         let descriptor = &manifest["interactions"];
         let provider = registry.runtime.interactions.providers.get(&id);
         let can_wake = tab.is_open
             && tab.kind == "terminal"
             && tab.config["loadOnDemand"] == true
-            && crate::plugins::available(&tab.kind, tab.config_version);
+            && registry.plugins.available(&tab.kind, tab.config_version);
         if operation == "capabilities" {
             return Ok(
                 json!({"tab":identity,"interactions":descriptor,"available":tab.is_open && (provider.is_some() || can_wake),"stateAvailable":tab.is_open && (provider.is_some_and(|p| p.1) || (can_wake && !descriptor["state"].is_null())),"availableActions":provider.map(|p| p.2.clone()).unwrap_or_else(|| if can_wake { descriptor["actions"].as_object().map(|a| a.keys().cloned().collect()).unwrap_or_default() } else { vec![] })}),
@@ -410,7 +410,7 @@ pub fn sdk_interaction_register(
         return Err(SdkError::from("Attachment unavailable".to_string()));
     }
     let tab = registry.open_plugin_tab(id).map_err(SdkError::from)?;
-    let manifest = crate::plugins::manifest(&tab.kind).unwrap_or(Value::Null);
+    let manifest = registry.plugins.manifest(&tab.kind).unwrap_or(Value::Null);
     let descriptor = &manifest["interactions"];
     if enabled
         && (descriptor["version"] != 1

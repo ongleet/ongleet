@@ -1,0 +1,30 @@
+{
+  "packageVersion": 1,
+  "id": "local-counter",
+  "label": "Local counter",
+  "description": "Trusted external tab demonstrating shared React, storage and interactions.",
+  "sdkVersion": 1,
+  "configVersion": 1,
+  "entrypoint": "module.js",
+  "icon": "icon.svg",
+  "stylesheet": "style.css",
+  "background": true,
+  "capabilities": ["storage", "tabs"],
+  "defaults": {},
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "caption": { "type": "string", "maxBytes": 256, "description": "Optional counter label." }
+    }
+  },
+  "examples": [{}],
+  "interactions": {
+    "version": 1,
+    "state": {
+      "inputSchema": { "type": "object", "additionalProperties": false },
+      "outputSchema": { "type": "object" }
+    },
+    "actions": {}
+  }
+}

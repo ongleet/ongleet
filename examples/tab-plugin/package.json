@@ -1,0 +1,11 @@
+{
+  "name": "ongleet-local-counter",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs"
+  },
+  "devDependencies": {
+    "vite": "^7.3.0"
+  }
+}

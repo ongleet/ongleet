@@ -263,7 +263,7 @@ pub async fn sdk_request(
             Request::Http { .. } | Request::HttpCancel { .. } => "http",
             _ => "storage",
         };
-        if !crate::plugins::manifest(&tab.kind).is_some_and(|m| {
+        if !guard.plugins.manifest(&tab.kind).is_some_and(|m| {
             m["capabilities"]
                 .as_array()
                 .is_some_and(|c| c.iter().any(|v| v == capability))

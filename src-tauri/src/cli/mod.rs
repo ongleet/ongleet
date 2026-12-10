@@ -81,6 +81,40 @@ fn parse_with_context(
     }
     let resource = args[0].as_str();
     let verb = args[1].as_str();
+    if resource == "plugin" {
+        let mut tail: Vec<_> = args[2..]
+            .iter()
+            .filter(|s| s.as_str() != "--json")
+            .cloned()
+            .collect();
+        let command = match verb {
+            "list" if tail.is_empty() => Command::PluginList,
+            "inspect" | "remove" if tail.len() == 1 => {
+                let id = tail.remove(0);
+                if verb == "inspect" {
+                    Command::PluginInspect { id }
+                } else {
+                    Command::PluginRemove { id }
+                }
+            }
+            "install" if tail.len() == 1 || (tail.len() == 2 && tail[1] == "--replace") => {
+                let path = tail.remove(0);
+                if !PathBuf::from(&path).is_absolute() {
+                    return Err(invalid("Package path must be absolute"));
+                }
+                Command::PluginInstall {
+                    path,
+                    replace: !tail.is_empty(),
+                }
+            }
+            _ => {
+                return Err(invalid(
+                    "Use plugin install PATH [--replace], list, inspect ID or remove ID",
+                ))
+            }
+        };
+        return Ok(Invocation::Request(command));
+    }
     let needs_id = matches!(
         (resource, verb),
         (
@@ -216,6 +250,7 @@ fn parse_with_context(
             options.insert(option.into(), value.into());
         }
     }
+    let creating_kind = options.contains_key("--kind");
     let mut take = |key: &str| {
         options
             .remove(key)
@@ -338,6 +373,15 @@ fn parse_with_context(
         },
         ("tab", "list") => Command::TabList {
             session_id: positive(&take("--session")?)?,
+        },
+        ("tab", "create") if creating_kind => Command::TabCreateKind {
+            session_id: positive(&take("--session")?)?,
+            kind: take("--kind")?,
+            name: options.remove("--name"),
+            config: serde_json::from_str(
+                &options.remove("--config").unwrap_or_else(|| "{}".into()),
+            )
+            .map_err(|e| invalid(e.to_string()))?,
         },
         ("tab", "create") => Command::TabCreate {
             session_id: positive(&take("--session")?)?,

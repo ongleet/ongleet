@@ -39,7 +39,7 @@ fn summary(registry: &mut SessionRegistry, session: &Session) -> Result<Value, R
             }
             serde_json::to_value(status).map_err(|e| failed(e.to_string()))?
         } else {
-            json!({"state": if !crate::plugins::has_runtime(&tab.kind) { "open" } else if tab.resume_on_start { "starting" } else { "stopped" }})
+            json!({"state": if !registry.plugins.has_runtime(&tab.kind) { "open" } else if tab.resume_on_start { "starting" } else { "stopped" }})
         };
         tabs.push(json!({"id":tab.id,"name":tab.name,"kind":tab.kind,"status":status,"codexActivity":tab.codex_activity}));
     }
@@ -412,7 +412,72 @@ pub fn handle(
             summary(&mut registry, &session(&next, id)?)?
         }
         Command::TabInteraction { .. } => unreachable!(),
-        Command::TabTypes => crate::plugins::catalog(),
+        Command::PluginList => json!({"plugins": registry.plugins.installed()}),
+        Command::PluginInspect { id } => serde_json::to_value(
+            registry
+                .plugins
+                .inspect(&id)
+                .ok_or_else(|| RpcError::new("not_found", "Installed plugin not found"))?,
+        )
+        .map_err(|e| failed(e.to_string()))?,
+        Command::PluginInstall { path, replace } => {
+            let tabs: Vec<_> = snapshot
+                .sessions
+                .iter()
+                .flat_map(|s| s.tabs.clone())
+                .collect();
+            let installed = registry
+                .plugins
+                .install(std::path::Path::new(&path), replace, &tabs)
+                .map_err(|e| {
+                    if e.starts_with("busy:") {
+                        RpcError::new("busy", e)
+                    } else {
+                        RpcError::new("invalid_argument", e)
+                    }
+                })?;
+            let _ = app.emit("plugins-changed", ());
+            serde_json::to_value(installed).map_err(|e| failed(e.to_string()))?
+        }
+        Command::PluginRemove { id } => {
+            let tabs: Vec<_> = snapshot
+                .sessions
+                .iter()
+                .flat_map(|s| s.tabs.clone())
+                .collect();
+            registry.plugins.remove(&id, &tabs).map_err(|e| {
+                if e.starts_with("busy:") {
+                    RpcError::new("busy", e)
+                } else {
+                    failed(e)
+                }
+            })?;
+            let _ = app.emit("plugins-changed", ());
+            json!({"removed": id})
+        }
+        Command::TabCreateKind {
+            session_id,
+            kind,
+            name,
+            config,
+        } => {
+            let manifest = registry
+                .plugins
+                .manifest(&kind)
+                .ok_or_else(|| RpcError::new("not_found", "Plugin unavailable"))?;
+            let updated = registry
+                .create_plugin_tab(
+                    session_id,
+                    name.unwrap_or_else(|| manifest["label"].as_str().unwrap_or(&kind).to_string()),
+                    kind,
+                    manifest["configVersion"].as_u64().unwrap() as u32,
+                    config,
+                )
+                .map_err(failed)?;
+            changed = true;
+            serde_json::to_value(updated).map_err(|e| failed(e.to_string()))?
+        }
+        Command::TabTypes => crate::plugins::catalog::with_manifests(registry.plugins.manifests()),
         Command::TabActions { session_id } => {
             let session = session(&snapshot, session_id)?;
             let directory = app
@@ -420,14 +485,19 @@ pub fn handle(
                 .paths
                 .config_directory()
                 .map_err(failed)?;
-            let actions: Vec<_> = crate::actions::load_project_with(
+            let actions: Vec<_> = crate::actions::load_project_with_catalog(
+                &registry.plugins,
                 &app.state::<crate::system::SystemServices>(),
                 &directory,
                 session.project_id,
             )
             .map_err(failed)?
             .into_iter()
-            .filter(|action| crate::plugins::available(&action.kind, action.config_version))
+            .filter(|action| {
+                registry
+                    .plugins
+                    .available(&action.kind, action.config_version)
+            })
             .collect();
             json!({"sessionId": session_id, "projectId": session.project_id, "actions": actions})
         }
@@ -460,7 +530,8 @@ pub fn handle(
                 .paths
                 .config_directory()
                 .map_err(failed)?;
-            let action = crate::actions::load_project_with(
+            let action = crate::actions::load_project_with_catalog(
+                &registry.plugins,
                 &app.state::<crate::system::SystemServices>(),
                 &directory,
                 session.project_id,
@@ -602,7 +673,8 @@ pub fn handle(
                 .paths
                 .config_directory()
                 .map_err(failed)?;
-            crate::actions::save_project_yaml_with(
+            crate::actions::save_project_yaml_with_catalog(
+                &registry.plugins,
                 app.state::<crate::system::SystemServices>().files.as_ref(),
                 &directory,
                 id,

@@ -127,6 +127,17 @@ def run(args):
             client.click("//button[normalize-space()='Save session']",'xpath')
             snapshot = native.wait_for(lambda: (s if s['sessions'] else None) if (s := client.invoke('sessions')) else None,'session')
             session = snapshot['sessions'][0]
+            if args.external_plugins_only:
+                spec = importlib.util.spec_from_file_location('external_plugins', Path(__file__).with_name('external-plugin-native.py'))
+                external_plugins = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(external_plugins)
+                def restart_external():
+                    client.js("setTimeout(()=>window.__TAURI_INTERNALS__.invoke('quit',{confirmed:true}),0)")
+                    client.request('DELETE', '')
+                    native.wait_for(lambda: not [p for p in native.owned_processes(directory) if p['name'] != 'WebKitWebDriver'], 'restart cleanup')
+                    start()
+                external_plugins.check(client, native, directory, env, session, mark, Path(args.cli).resolve(), restart_external)
+                return
             if args.osc_only:
                 spec = importlib.util.spec_from_file_location('osc', Path(__file__).with_name('terminal-osc-native.py'))
                 osc = importlib.util.module_from_spec(spec)
@@ -620,6 +631,7 @@ if __name__=='__main__':
     parser.add_argument('--navigation-only', action='store_true')
     parser.add_argument('--render-logs-only', action='store_true')
     parser.add_argument('--osc-only', action='store_true')
+    parser.add_argument('--external-plugins-only', action='store_true')
     parser.add_argument('--cli', default='src-tauri/target/debug/ongleet')
     parser.add_argument('--xvfb',default='/usr/bin/Xvfb')
     parser.add_argument('--backend',choices=['x11','wayland'],default='x11')

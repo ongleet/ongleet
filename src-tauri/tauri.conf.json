@@ -23,7 +23,7 @@
       }
     ],
     "security": {
-      "csp": "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost 'self'; img-src 'self' data: blob:"
+      "csp": "default-src 'self'; script-src 'self' ongleet-plugin: http://ongleet-plugin.localhost https://ongleet-plugin.localhost 'wasm-unsafe-eval'; style-src 'self' ongleet-plugin: http://ongleet-plugin.localhost https://ongleet-plugin.localhost 'unsafe-inline'; connect-src ongleet-plugin: http://ongleet-plugin.localhost https://ongleet-plugin.localhost ipc: http://ipc.localhost 'self'; img-src 'self' ongleet-plugin: http://ongleet-plugin.localhost https://ongleet-plugin.localhost data: blob:"
     }
   },
   "bundle": {
