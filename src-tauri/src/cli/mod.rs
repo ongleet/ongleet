@@ -16,7 +16,13 @@ pub enum Invocation {
     Help(String),
     Request(Command),
     Start(Option<PathBuf>),
+    /// Repeats bounded server slices of a `TabWait` until the overall timeout.
+    Wait(Command, Duration),
 }
+
+const DEFAULT_WAIT: u64 = 600;
+const MAX_WAIT: u64 = 86_400;
+const MAX_KEYS: usize = 32;
 fn invalid(message: impl Into<String>) -> RpcError {
     RpcError::new("invalid_argument", message)
 }
@@ -128,6 +134,8 @@ fn parse_with_context(
                 | "archive"
                 | "configure"
                 | "input"
+                | "keys"
+                | "wait"
                 | "capabilities"
                 | "state"
                 | "invoke"
@@ -180,6 +188,20 @@ fn parse_with_context(
     } else {
         None
     };
+    if (resource, verb) == ("tab", "keys") {
+        let keys: Vec<String> = args[offset..]
+            .iter()
+            .filter(|arg| arg.as_str() != "--json")
+            .cloned()
+            .collect();
+        if keys.is_empty() || keys.len() > MAX_KEYS {
+            return Err(invalid(format!("Supply 1 to {MAX_KEYS} key names")));
+        }
+        if let Some(key) = keys.iter().find(|key| key.is_empty() || key.len() > 32) {
+            return Err(invalid(format!("Invalid key name: {key:?}")));
+        }
+        return Ok(Invocation::Request(Command::TabKeys { id, keys }));
+    }
     let mut options = BTreeMap::new();
     let mut confirmed = false;
     let mut enter = false;
@@ -211,7 +233,7 @@ fn parse_with_context(
         let value = args
             .get(offset + 1)
             .ok_or_else(|| invalid(format!("Missing value for {key}")))?;
-        if value.starts_with("--") && key != "--text" {
+        if value.starts_with("--") && key != "--text" && key != "--output" {
             return Err(invalid(format!("Missing value for {key}")));
         }
         if options.insert(key.clone(), value.clone()).is_some() {
@@ -402,6 +424,55 @@ fn parse_with_context(
             }
             Command::TabInput { id, text, enter }
         }
+        ("tab", "wait") => {
+            let until: Vec<String> = options
+                .remove("--until")
+                .map(|value| value.split(',').map(|s| s.trim().to_string()).collect())
+                .unwrap_or_default();
+            if until.iter().any(String::is_empty) {
+                return Err(invalid("--until takes a comma-separated list of states"));
+            }
+            let output = options.remove("--output");
+            if until.is_empty() && output.is_none() {
+                return Err(invalid("Supply --until STATES, --output PATTERN or both"));
+            }
+            let lines = options
+                .remove("--lines")
+                .map(|v| {
+                    v.parse::<u16>()
+                        .ok()
+                        .filter(|n| (1..=500).contains(n))
+                        .ok_or_else(|| invalid("Lines must be between 1 and 500"))
+                })
+                .transpose()?
+                .unwrap_or(50);
+            let timeout = options
+                .remove("--timeout")
+                .map(|v| {
+                    v.parse::<u64>()
+                        .ok()
+                        .filter(|n| (1..=MAX_WAIT).contains(n))
+                        .ok_or_else(|| invalid(format!("Timeout must be 1 to {MAX_WAIT} seconds")))
+                })
+                .transpose()?
+                .unwrap_or(DEFAULT_WAIT);
+            let after = options.remove("--after");
+            if let Some(key) = options.keys().next() {
+                return Err(invalid(format!("Unknown option: {key}")));
+            }
+            return Ok(Invocation::Wait(
+                Command::TabWait {
+                    id,
+                    until,
+                    output,
+                    lines,
+                    after,
+                    runtime: None,
+                    timeout_ms: 0,
+                },
+                Duration::from_secs(timeout),
+            ));
+        }
         ("session", "layout") => Command::SessionLayout {
             id,
             direction: match take("--direction")?.as_str() {
@@ -511,6 +582,21 @@ fn execute(
     match invocation {
         Invocation::Help(_) => unreachable!(),
         Invocation::Request(command) => client::call(system.transport.as_ref(), &socket, command),
+        Invocation::Wait(command, timeout) => {
+            wait(
+                timeout,
+                |command, slice| {
+                    // Screen reads may add the five-second interaction deadline.
+                    client::call_with_timeout(
+                        system.transport.as_ref(),
+                        &socket,
+                        command,
+                        slice + Duration::from_secs(10),
+                    )
+                },
+                command,
+            )
+        }
         Invocation::Start(executable) => {
             match client::call(system.transport.as_ref(), &socket, Command::Status) {
                 Ok(response) => return Ok(response),
@@ -556,6 +642,65 @@ fn execute(
                 }
                 std::thread::sleep(Duration::from_millis(50));
             }
+        }
+    }
+}
+
+/// Server slices stay short so a wait never monopolizes a control worker; the
+/// first slice binds the runtime, so a restarted terminal ends the wait.
+fn wait(
+    timeout: Duration,
+    mut call: impl FnMut(Command, Duration) -> Result<Response, RpcError>,
+    command: Command,
+) -> Result<Response, RpcError> {
+    let Command::TabWait {
+        id,
+        until,
+        output,
+        lines,
+        after,
+        mut runtime,
+        ..
+    } = command
+    else {
+        unreachable!()
+    };
+    let deadline = Instant::now() + timeout;
+    loop {
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        let slice = remaining
+            .min(Duration::from_secs(20))
+            .max(Duration::from_millis(1));
+        let response = call(
+            Command::TabWait {
+                id,
+                until: until.clone(),
+                output: output.clone(),
+                lines,
+                after: after.clone(),
+                runtime,
+                timeout_ms: slice.as_millis() as u64,
+            },
+            slice,
+        )?;
+        let data = match &response.data {
+            Some(data) if response.ok => data,
+            _ => return Ok(response),
+        };
+        if !data["reached"].is_null() {
+            return Ok(response);
+        }
+        runtime = data["runtime"].as_u64().or(runtime);
+        if Instant::now() >= deadline {
+            let state = data["state"].as_str().unwrap_or("no reported status");
+            return Err(RpcError::new(
+                "wait_timeout",
+                format!(
+                    "Condition not reached within {}s; current state: {state}; token: {}",
+                    timeout.as_secs(),
+                    data["token"].as_str().unwrap_or("unknown")
+                ),
+            ));
         }
     }
 }

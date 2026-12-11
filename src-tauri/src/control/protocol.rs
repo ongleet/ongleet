@@ -163,6 +163,22 @@ pub enum Command {
         #[serde(default)]
         enter: bool,
     },
+    TabKeys {
+        id: u64,
+        keys: Vec<String>,
+    },
+    /// One bounded wait slice; the CLI repeats slices up to its own timeout.
+    TabWait {
+        id: u64,
+        #[serde(default)]
+        until: Vec<String>,
+        output: Option<String>,
+        #[serde(default = "default_wait_lines")]
+        lines: u16,
+        after: Option<String>,
+        runtime: Option<u64>,
+        timeout_ms: u64,
+    },
     SessionLayout {
         id: u64,
         direction: Option<String>,
@@ -227,6 +243,10 @@ pub enum Command {
     },
 }
 
+fn default_wait_lines() -> u16 {
+    50
+}
+
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Response {
@@ -275,6 +295,8 @@ impl RpcError {
             "permission_denied" => 7,
             "protocol_error" | "request_too_large" | "message_too_large" | "response_too_large"
             | "timeout" => 8,
+            "wait_timeout" => 9,
+            "terminal_ended" => 10,
             _ => 6,
         }
     }

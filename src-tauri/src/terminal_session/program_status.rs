@@ -174,6 +174,8 @@ fn parse(payload: &[u8]) -> Option<(String, Option<Record>)> {
 pub struct Status {
     records: BTreeMap<String, (u64, Record)>,
     revision: u64,
+    /// Counts record state changes, including ones superseded within one read.
+    pub transitions: u64,
     pub unread: u32,
     focused: bool,
     parser: Parser,
@@ -208,6 +210,7 @@ impl Status {
             .retain(|_, (_, record)| matches!(record.state, State::Done | State::Error));
         if self.records.len() != old {
             self.revision = self.revision.wrapping_add(1);
+            self.transitions = self.transitions.wrapping_add(1);
         }
         self.records.len() != old
     }
@@ -226,6 +229,13 @@ impl Status {
                     || old.title != report.title
                     || old.app != report.app
             });
+            if self
+                .records
+                .get(&id)
+                .is_none_or(|(_, old)| old.state != report.state)
+            {
+                self.transitions = self.transitions.wrapping_add(1);
+            }
             if !self.focused
                 && attention_changed
                 && matches!(report.state, State::Done | State::Error | State::Blocked)
@@ -255,6 +265,7 @@ impl Status {
             });
             if self.records.len() != old {
                 self.revision = self.revision.wrapping_add(1);
+                self.transitions = self.transitions.wrapping_add(1);
             }
         }
     }
@@ -281,6 +292,7 @@ impl Status {
                         b'c' => {
                             self.records.clear();
                             self.revision = self.revision.wrapping_add(1);
+                            self.transitions = self.transitions.wrapping_add(1);
                             Mode::Ground
                         }
                         27 => Mode::Escape,

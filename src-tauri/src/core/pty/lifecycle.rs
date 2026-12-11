@@ -68,6 +68,7 @@ impl SessionRegistry {
             return Err("Open this tab definition before starting it".into());
         }
         let tab = session.tabs.iter().find(|t| t.id == tab_id).unwrap();
+        let wrapper = crate::session::is_wrapper_tab(tab);
         if !self.plugins.has_runtime(&tab.kind) {
             return Err("This tab is not a terminal".into());
         }
@@ -179,6 +180,7 @@ impl SessionRegistry {
             .lock()
             .unwrap()
             .focus(self.runtime.focused_tabs.contains(&tab_id));
+        session.watch.set_wrapper(wrapper);
         self.runtime.terminals.insert(tab_id, session);
         if let Err(error) = self.persist_restart_flags(vec![RestartState {
             tab_id,

@@ -660,3 +660,173 @@ fn external_package_commands_and_direct_creation_are_strict() {
         assert!(parse(args(&input)).is_err(), "{input:?}");
     }
 }
+#[test]
+fn keys_take_positional_names_with_explicit_bounds() {
+    let Invocation::Request(Command::TabKeys { id, keys }) = parse(args(&[
+        "tab", "keys", "42", "escape", "ctrl+c", "--json", "--",
+    ]))
+    .unwrap() else {
+        panic!("Wrong command")
+    };
+    assert_eq!(id, 42);
+    // Key names are literal: "--" is a key (as typed), never an option terminator.
+    assert_eq!(keys, ["escape", "ctrl+c", "--"]);
+    let too_many: Vec<&str> = ["tab", "keys", "1"]
+        .into_iter()
+        .chain(std::iter::repeat_n("a", 33))
+        .collect();
+    for values in [
+        vec!["tab", "keys", "1"],
+        vec!["tab", "keys", "1", ""],
+        vec!["tab", "keys", "1", "this-key-name-is-longer-than-32-bytes"],
+        too_many,
+        vec!["tab", "keys"],
+    ] {
+        assert!(parse(args(&values)).is_err(), "{values:?}");
+    }
+}
+
+#[test]
+fn wait_parses_states_patterns_tokens_and_bounds() {
+    let Invocation::Wait(
+        Command::TabWait {
+            id,
+            until,
+            output,
+            lines,
+            after,
+            runtime,
+            timeout_ms,
+        },
+        timeout,
+    ) = parse(args(&[
+        "tab",
+        "wait",
+        "7",
+        "--until",
+        "idle, blocked",
+        "--output",
+        "--passed",
+        "--after",
+        "3.4.5",
+        "--lines",
+        "80",
+        "--timeout",
+        "90",
+        "--json",
+    ]))
+    .unwrap()
+    else {
+        panic!("Wrong command")
+    };
+    assert_eq!((id, lines, timeout.as_secs()), (7, 80, 90));
+    assert_eq!(until, ["idle", "blocked"]);
+    assert_eq!(output.as_deref(), Some("--passed"));
+    assert_eq!(after.as_deref(), Some("3.4.5"));
+    assert_eq!((runtime, timeout_ms), (None, 0));
+    let Invocation::Wait(Command::TabWait { lines, .. }, timeout) =
+        parse(args(&["tab", "wait", "7", "--until", "exited"])).unwrap()
+    else {
+        panic!("Wrong command")
+    };
+    assert_eq!((lines, timeout.as_secs()), (50, DEFAULT_WAIT));
+    for values in [
+        vec!["tab", "wait", "7"],
+        vec!["tab", "wait", "7", "--until", "idle,"],
+        vec!["tab", "wait", "7", "--until", "idle", "--lines", "0"],
+        vec!["tab", "wait", "7", "--until", "idle", "--lines", "501"],
+        vec!["tab", "wait", "7", "--until", "idle", "--timeout", "0"],
+        vec!["tab", "wait", "7", "--until", "idle", "--timeout", "86401"],
+        vec!["tab", "wait", "7", "--until", "idle", "--enter"],
+        vec!["tab", "wait", "7", "--until", "idle", "--unknown", "x"],
+    ] {
+        assert!(parse(args(&values)).is_err(), "{values:?}");
+    }
+}
+
+#[test]
+fn wait_repeats_bounded_slices_and_binds_the_first_runtime() {
+    let mut calls = Vec::new();
+    let template = Command::TabWait {
+        id: 3,
+        until: vec!["idle".into()],
+        output: None,
+        lines: 50,
+        after: Some("9.1.1".into()),
+        runtime: None,
+        timeout_ms: 0,
+    };
+    let mut remaining = 2;
+    let response = wait(
+        Duration::from_secs(60),
+        |command, slice| {
+            let Command::TabWait {
+                runtime,
+                timeout_ms,
+                after,
+                ..
+            } = command
+            else {
+                panic!("Wrong command")
+            };
+            assert!(slice <= Duration::from_secs(20));
+            assert_eq!(timeout_ms, slice.as_millis() as u64);
+            assert_eq!(after.as_deref(), Some("9.1.1"), "the token never advances");
+            calls.push(runtime);
+            remaining -= 1;
+            Ok(Response::success(Some(if remaining > 0 {
+                serde_json::json!({"reached": null, "runtime": 9, "token": "9.1.2"})
+            } else {
+                serde_json::json!({"reached": "idle", "runtime": 9, "token": "9.3.2"})
+            })))
+        },
+        template,
+    )
+    .unwrap();
+    assert_eq!(response.data.unwrap()["reached"], "idle");
+    assert_eq!(calls, [None, Some(9)]);
+
+    let error = wait(
+        Duration::from_millis(1),
+        |_, _| {
+            std::thread::sleep(Duration::from_millis(5));
+            Ok(Response::success(Some(
+                serde_json::json!({"reached": null, "runtime": 1, "state": "working", "token": "1.2.3"}),
+            )))
+        },
+        Command::TabWait {
+            id: 3,
+            until: vec!["idle".into()],
+            output: None,
+            lines: 50,
+            after: None,
+            runtime: None,
+            timeout_ms: 0,
+        },
+    )
+    .unwrap_err();
+    assert_eq!(error.code, "wait_timeout");
+    assert_eq!(error.exit_code(), 9);
+    assert!(error.message.contains("working") && error.message.contains("1.2.3"));
+    // Server failures, such as a restarted runtime, end the loop unchanged.
+    let response = wait(
+        Duration::from_secs(60),
+        |_, _| {
+            Ok(Response::failure(RpcError::new(
+                "terminal_ended",
+                "Terminal exited",
+            )))
+        },
+        Command::TabWait {
+            id: 3,
+            until: vec!["idle".into()],
+            output: None,
+            lines: 50,
+            after: None,
+            runtime: None,
+            timeout_ms: 0,
+        },
+    )
+    .unwrap();
+    assert_eq!(response.error.unwrap().exit_code(), 10);
+}

@@ -224,6 +224,58 @@
           }
         ],
         "readOnly": false
+      },
+      "send-keys": {
+        "description": "Write named keys as raw input, one write per key 50 ms apart: enter, tab, shift+tab, escape, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, f1-f12, space, ctrl+LETTER, alt+KEY, modifier+arrow, or one literal character. Arrows follow the terminal's cursor key mode. Bypasses agent startup gating so interrupts work. At most 32 keys. Acknowledges writes, not their effect.",
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "keys": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "maxBytes": 32
+              }
+            }
+          },
+          "required": ["keys"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "acknowledged": {
+              "type": "boolean"
+            },
+            "keys": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": ["acknowledged", "keys"]
+        },
+        "examples": [
+          {
+            "args": {
+              "keys": ["escape"]
+            },
+            "result": {
+              "acknowledged": true,
+              "keys": 1
+            }
+          },
+          {
+            "args": {
+              "keys": ["down", "down", "enter"]
+            },
+            "result": {
+              "acknowledged": true,
+              "keys": 3
+            }
+          }
+        ],
+        "readOnly": false
       }
     }
   }

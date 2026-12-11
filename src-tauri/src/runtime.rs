@@ -52,6 +52,13 @@ impl RuntimeState {
         self.shutdown_reservation.is_some()
     }
 
+    /// Release every bounded CLI wait; their terminals may outlive this call.
+    pub(crate) fn release_waits(&self) {
+        for terminal in self.terminals.values() {
+            terminal.watch.close();
+        }
+    }
+
     pub(crate) fn finish_shutdown(&mut self, confirmed: bool) -> Result<(), String> {
         let plugin_tabs: Vec<_> = self
             .plugin_jobs

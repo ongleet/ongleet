@@ -371,6 +371,10 @@ Terminal state defaults to 100 physical buffer lines (maximum 500), bounded to
 48 KiB of text/encoded lines. It reads the active Ghostty buffer without changing
 selection or viewport; alternate screen is active-screen content, not history.
 `send-text` preserves the 8 KiB write-acknowledgment contract, including Enter. The existing native `tab input` path stays available independently of a provider.
+`send-keys` accepts `{"keys": [...]}` with 1 to 32 key names (see
+[sending keys](USAGE.md#sending-keys)); it shares the input queue with `send-text`
+and bypasses agent startup gating. `ongleet tab keys` and `ongleet tab wait --output`
+use these terminal interactions.
 
 Diff state defaults to 50 file records (maximum 200), has a bounded page budget,
 and returns `totalFiles`, `nextOffset` and an opaque `revision`. It never includes

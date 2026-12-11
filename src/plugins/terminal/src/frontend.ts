@@ -14,6 +14,7 @@ import {
   UrlRegexProvider,
 } from 'ghostty-web';
 import wasmUrl from 'ghostty-web/ghostty-vt.wasm?url';
+import { encodeKeys } from './keys';
 import { consumeOutput, initializeTerminal, SCROLLBACK_LINES } from '../../../byte-transport';
 import { prepareTerminalRendering } from '../../../terminal-rendering';
 import {
@@ -28,6 +29,8 @@ import { TerminalOsc } from '../../../terminal-osc';
 import { terminalSelectionText, attachTerminalSelection } from '../../../terminal-selection';
 
 const loadGhostty = createEngineLoader(() => Ghostty.load(wasmUrl));
+// Lets applications distinguish a lone Escape from a following key sequence.
+const KEY_INTERVAL_MS = 50;
 
 export type { ProcessStatus } from '../../../sdk';
 export class TerminalFrontend {
@@ -568,6 +571,26 @@ export class TerminalFrontend {
       bracketedPaste: this.term?.getMode(2004) ?? false,
     });
     return { acknowledged: true };
+  }
+
+  /**
+   * Write named keys as raw PTY input, one write per key, so applications can
+   * tell a lone Escape from the start of an escape sequence. Bypasses agent
+   * startup gating: interrupts and setup prompts must stay reachable.
+   */
+  async sendKeys(keys: unknown) {
+    if (this.id === undefined || this.replaying || this.disposed || !this.term)
+      throw new SdkError('unavailable', 'Terminal unavailable');
+    const encoded = encodeKeys(keys, { applicationCursor: this.term.getMode(1) });
+    const id = this.id;
+    const bytes = new TextEncoder();
+    for (const [index, sequence] of encoded.entries()) {
+      if (index) await new Promise((resolve) => setTimeout(resolve, KEY_INTERVAL_MS));
+      if (this.id !== id || this.disposed)
+        throw new SdkError('unavailable', 'Terminal unavailable');
+      await this.sdk.pty.input(id, Array.from(bytes.encode(sequence)));
+    }
+    return { acknowledged: true, keys: encoded.length };
   }
 
   snapshot(): string {

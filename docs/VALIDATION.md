@@ -43,6 +43,26 @@ python3 scripts/check-diff-native.py --application /path/to/ongleet-gui \
   --cli /path/to/ongleet --driver /usr/bin/WebKitWebDriver --external-plugins-only
 ```
 
+On 2026-12-11, `tab wait`, `tab keys` and input tokens passed 219 GUI-binary Rust
+tests (three ignored; the known legacy archive fixture failed as before), including
+real-PTY watch ordering, exit and closure wake-ups, slice/token logic and CLI
+parsing. Terminal input checks now include named-key encoding. Frontend build,
+plugin/system boundary, selection-send, i18n and formatting checks passed.
+
+The private Xvfb/WebKitGTK wait suite (`check-diff-native.py --wait-only`) passed
+five checks with a fake OSC 7501 agent: a token ordered `settled` after 0.8 s of
+work and matched new output; working and idle within one PTY read still counted;
+hidden tabs reported blocked kinds and served output waits; timeouts exited 9;
+keys followed DEC cursor key mode and an invalid batch wrote nothing; exit, closure
+and restart ended waits with code 10. Report:
+`/tmp/ongleet-diff-native-8znsojya/report.json`, with no surviving owned processes.
+The OSC suite still passed all four checks (`/tmp/ongleet-diff-native-i6a9v68u`).
+The interactions suite fails at its SDK `tabs` capability step on both this change
+and unmodified HEAD binaries, so it did not exercise `send-text` here.
+
+Waits with authenticated Codex/Claude hooks, physical Wayland, macOS and Windows
+were not tested.
+
 On 2026-12-10, common OSC 7501 program status passed 287 Rust tests across all
 targets, including real-PTY capability negotiation, fragmented reports and replay
 without duplicated unread counts. Three existing tests remained ignored; the known

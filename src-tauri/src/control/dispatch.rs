@@ -48,6 +48,102 @@ fn summary(registry: &mut SessionRegistry, session: &Session) -> Result<Value, R
     )
 }
 
+fn interaction_error(message: String) -> RpcError {
+    let error = crate::core::commands::SdkError::from(message);
+    RpcError::new(error.code, error.message)
+}
+
+/// Resolve a tab's live terminal observer without holding the registry afterwards.
+fn terminal_watch(
+    shared: &std::sync::Arc<std::sync::Mutex<SessionRegistry>>,
+    id: u64,
+    running: bool,
+) -> Result<std::sync::Arc<crate::terminal_session::watch::Watch>, RpcError> {
+    let mut registry = shared.lock().map_err(|e| failed(e.to_string()))?;
+    if !registry
+        .workspace
+        .sessions
+        .iter()
+        .flat_map(|s| &s.tabs)
+        .any(|t| t.id == id)
+    {
+        return Err(RpcError::new("not_found", "Tab ID is unavailable"));
+    }
+    let terminal = registry.runtime.terminals.get_mut(&id).ok_or_else(|| {
+        RpcError::new("unavailable", "Tab has no terminal runtime; open it first")
+    })?;
+    if running && !matches!(terminal.status().map_err(failed)?, Status::Running) {
+        return Err(RpcError::new("unavailable", "Terminal is stopped"));
+    }
+    Ok(terminal.watch.clone())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn wait(
+    app: &tauri::AppHandle,
+    shared: &std::sync::Arc<std::sync::Mutex<SessionRegistry>>,
+    id: u64,
+    until: Vec<String>,
+    output: Option<String>,
+    lines: u16,
+    after: Option<String>,
+    runtime: Option<u64>,
+    timeout_ms: u64,
+) -> Result<Value, RpcError> {
+    use crate::control_wait as waits;
+    let invalid = |message: &str| RpcError::new("invalid_argument", message);
+    let targets = waits::parse_targets(&until)?;
+    let pattern = output.as_deref().map(waits::compile).transpose()?;
+    if targets.is_empty() && pattern.is_none() {
+        return Err(invalid("Supply --until STATES, --output PATTERN or both"));
+    }
+    if !(1..=500).contains(&lines) {
+        return Err(invalid("Lines must be between 1 and 500"));
+    }
+    if timeout_ms == 0 || timeout_ms > waits::MAX_SLICE.as_millis() as u64 {
+        return Err(invalid("A wait slice must last 1 to 20000 milliseconds"));
+    }
+    let after = after
+        .map(|text| {
+            crate::terminal_session::watch::Token::parse(&text).ok_or_else(|| {
+                invalid("Malformed wait token; use the token returned by tab input, keys or wait")
+            })
+        })
+        .transpose()?;
+    let _slot = waits::Slot::acquire()?;
+    let watch = terminal_watch(shared, id, false)?;
+    let expected = after.map(|token| token.runtime).or(runtime);
+    if expected.is_some_and(|expected| expected != watch.runtime()) {
+        return Err(RpcError::new(
+            "terminal_ended",
+            "Terminal restarted since the token was issued; its previous runtime is gone",
+        ));
+    }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(timeout_ms);
+    waits::run(
+        &watch,
+        waits::Request {
+            targets: &targets,
+            pattern: pattern.as_ref(),
+            after,
+            deadline,
+        },
+        || {
+            let state = crate::core::interactions::execute(
+                app,
+                shared,
+                None,
+                id,
+                "state",
+                json!({"lines": lines}),
+            )
+            .map_err(interaction_error)?;
+            waits::screen_lines(&state)
+                .ok_or_else(|| failed("Terminal state returned no screen lines".into()))
+        },
+    )
+}
+
 pub fn handle(
     app: &tauri::AppHandle,
     command: Command,
@@ -77,6 +173,37 @@ pub fn handle(
                 let error = crate::core::commands::SdkError::from(message);
                 RpcError::new(error.code, error.message)
             });
+    }
+    if let Command::TabKeys { id, keys } = command {
+        let token = terminal_watch(shared, id, true)?.token();
+        crate::core::interactions::execute(
+            app,
+            shared,
+            None,
+            id,
+            "send-keys",
+            json!({"keys": keys}),
+        )
+        .map_err(interaction_error)?;
+        return Ok((
+            Some(json!({"id": id, "token": token.to_string()})),
+            Effect::None,
+        ));
+    }
+    if let Command::TabWait {
+        id,
+        until,
+        output,
+        lines,
+        after,
+        runtime,
+        timeout_ms,
+    } = command
+    {
+        return wait(
+            app, shared, id, until, output, lines, after, runtime, timeout_ms,
+        )
+        .map(|value| (Some(value), Effect::None));
     }
     // Lifecycle cancellation waits must release the workspace lock. Keep these
     // commands outside the short, atomic metadata dispatch below.
@@ -411,7 +538,9 @@ pub fn handle(
             changed = true;
             summary(&mut registry, &session(&next, id)?)?
         }
-        Command::TabInteraction { .. } => unreachable!(),
+        Command::TabInteraction { .. } | Command::TabKeys { .. } | Command::TabWait { .. } => {
+            unreachable!()
+        }
         Command::PluginList => json!({"plugins": registry.plugins.installed()}),
         Command::PluginInspect { id } => serde_json::to_value(
             registry
@@ -556,6 +685,12 @@ pub fn handle(
             registry
                 .ensure_agent_input_ready(id)
                 .map_err(|message| RpcError::new("unavailable", message))?;
+            // Captured before writing: later state changes are ordered after it.
+            let token = registry
+                .runtime
+                .terminals
+                .get(&id)
+                .map(|terminal| terminal.watch.token().to_string());
             let control_keys = text
                 .bytes()
                 .any(|byte| (byte < 32 && !matches!(byte, b'\n' | b'\r' | b'\t')) || byte == 127);
@@ -575,7 +710,7 @@ pub fn handle(
                     let error = crate::core::commands::SdkError::from(message);
                     RpcError::new(error.code, error.message)
                 })?;
-                return Ok((Some(json!({"id": id})), Effect::None));
+                return Ok((Some(json!({"id": id, "token": token})), Effect::None));
             }
             let bytes = text.into_bytes();
             if bytes.len() + usize::from(enter) > 8192 {
@@ -607,7 +742,7 @@ pub fn handle(
                     _ => failed(error.to_string()),
                 })?
                 .map_err(failed)?;
-            return Ok((Some(json!({"id": id})), Effect::None));
+            return Ok((Some(json!({"id": id, "token": token})), Effect::None));
         }
         Command::SessionLayout {
             id,

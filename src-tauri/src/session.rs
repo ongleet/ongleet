@@ -1057,6 +1057,7 @@ impl SessionRegistry {
             crate::codex::activity_for_provider(data, session_id, tab_id, launch, provider)?
         {
             self.runtime.codex_activity.insert(tab_id, activity);
+            let mut completed = false;
             if let Some(count) = crate::codex::completed_turns_for_provider(
                 data, session_id, tab_id, launch, provider,
             )? {
@@ -1068,11 +1069,15 @@ impl SessionRegistry {
                     .filter(|(token, _)| token == launch)
                     .map(|(_, count)| count)
                     .unwrap_or(0);
+                completed = count > old;
                 if count > old && !self.runtime.focused_tabs.contains(&tab_id) {
                     let notifications = self.runtime.tab_notifications.entry(tab_id).or_default();
                     let unread = notifications.entry("agent-response".into()).or_default();
                     *unread = unread.saturating_add((count - old).min(u32::MAX as u64) as u32);
                 }
+            }
+            if let Some(terminal) = self.runtime.terminals.get(&tab_id) {
+                terminal.watch.set_hooks(Some(activity), completed);
             }
         }
         Ok(())

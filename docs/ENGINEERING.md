@@ -124,6 +124,20 @@ sidebar aggregate counts one representative state per reporting tab. Unread coun
 are native runtime state, deduplicate identical/progress-only reports and clear
 through the existing notification-focus path.
 
+`terminal_session/watch.rs` gives each terminal runtime an observer for bounded
+CLI waits. The reader thread reports the OSC representative state with the
+parser's transition count, so changes superseded within one read still start a new
+state episode; wrapper tabs use hook activity only, and a newly counted completed
+response does the same. The reaper records exit; closure and application exit
+release waiters. Output generations advance on frontend ACK, after synchronous
+Ghostty parsing, so screen reads include the signalled bytes. Tokens
+(`runtime.status.output`) bind waits to one runtime. `control/wait.rs` runs one
+condition-variable wait per slice (at most 20 s, four concurrent) and rate-limits
+`--output` screen reads to four per second through the `state` interaction,
+outside the registry lock. There is no polling thread or second emulator.
+`tab keys` encodes names in the terminal frontend (`keys.ts`) from Ghostty's DEC
+cursor key mode and writes them through the shared input FIFO.
+
 Restored plugin content attaches lazily on first visibility or configuration
 opening, then remains mounted while hidden. Terminal and PR entrypoints opt into
 immediate background attachment to preserve PTY consumption and status polling.

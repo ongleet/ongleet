@@ -7,6 +7,8 @@ mod codex;
 mod control;
 #[path = "control/dispatch.rs"]
 mod control_dispatch;
+#[path = "control/wait.rs"]
+mod control_wait;
 mod core;
 mod diagnostics;
 mod runtime;
@@ -831,6 +833,10 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             }
             if let tauri::RunEvent::Exit = event {
                 app.state::<window_state::WindowState>().save();
+                // Control workers are joined below; wake any bounded terminal waits first.
+                if let Ok(registry) = app.state::<AppRegistry>().0.lock() {
+                    registry.runtime.release_waits();
+                }
                 app.state::<instance::Instance>().stop();
                 let _ = application::lifecycle::shutdown(&app.state::<AppRegistry>().0, true);
             }

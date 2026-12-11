@@ -74,6 +74,10 @@ def run(args):
         configuration = json.loads(actions.read_text())
         configuration['actions'].append({'id': 'osc', 'name': 'OSC', 'kind': 'terminal', 'config': {'executable': '/usr/bin/python3', 'args': ['-u', str(Path(__file__).with_name('terminal-osc-native.py').resolve())]}})
         actions.write_text(json.dumps(configuration, ensure_ascii=False))
+    if args.wait_only:
+        configuration = json.loads(actions.read_text())
+        configuration['actions'].append({'id': 'wait', 'name': 'Wait', 'kind': 'terminal', 'config': {'executable': '/usr/bin/python3', 'args': ['-u', str(Path(__file__).with_name('terminal-wait-native.py').resolve())]}})
+        actions.write_text(json.dumps(configuration, ensure_ascii=False))
     if args.demand_only:
         configuration = json.loads(actions.read_text())
         configuration['actions'].append({'id': 'demand', 'name': 'Demand', 'kind': 'terminal', 'config': {
@@ -143,6 +147,12 @@ def run(args):
                 osc = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(osc)
                 osc.check(client, native, directory, env, session, mark, Path(args.cli).resolve())
+                return
+            if args.wait_only:
+                spec = importlib.util.spec_from_file_location('wait', Path(__file__).with_name('terminal-wait-native.py'))
+                waits = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(waits)
+                waits.check(client, native, directory, env, session, mark, Path(args.cli).resolve())
                 return
             if args.notes_only:
                 spec = importlib.util.spec_from_file_location('notes', Path(__file__).with_name('note-native.py'))
@@ -631,6 +641,7 @@ if __name__=='__main__':
     parser.add_argument('--navigation-only', action='store_true')
     parser.add_argument('--render-logs-only', action='store_true')
     parser.add_argument('--osc-only', action='store_true')
+    parser.add_argument('--wait-only', action='store_true')
     parser.add_argument('--external-plugins-only', action='store_true')
     parser.add_argument('--cli', default='src-tauri/target/debug/ongleet')
     parser.add_argument('--xvfb',default='/usr/bin/Xvfb')

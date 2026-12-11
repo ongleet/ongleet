@@ -93,6 +93,11 @@ ongleet tab state 42 --json
 
 # Send a command to a running terminal, even while it is hidden.
 ongleet tab input 42 --text 'git status --short' --enter
+
+# Prompt an agent tab, wait until its turn ends, then read the screen.
+token=$(ongleet --json tab input 42 --text 'Review the diff' --enter | jq -r .data.token)
+ongleet tab wait 42 --after "$token" --until settled --timeout 900
+ongleet tab keys 42 escape   # Interrupt with named keys.
 ```
 
 The CLI also manages project configuration, session directories, tab selection,
@@ -117,7 +122,8 @@ use the same workspace.
 See [CLI usage](docs/USAGE.md#cli), `ongleet automation --help` and
 [discoverable plugin interactions](docs/PLUGINS.md#discoverable-tab-interactions).
 State and actions depend on each plugin's declared capabilities and an attached
-open tab. Terminal input acknowledges a write, not command completion; inspect
+open tab. Terminal input acknowledges a write, not command completion; `tab wait` waits
+for an agent state, process exit or matching output. Inspect
 state before retrying an action after a timeout.
 
 ## Built for continuity and control

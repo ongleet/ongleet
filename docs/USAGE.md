@@ -515,7 +515,7 @@ The response may report `starting` before that frontend launches the process; a 
 
 Project commands support `create --name NAME --root PATH`, `list`, `rename ID --name NAME`, `directory ID --directory PATH`, `fold ID`, `unfold ID`, and `close ID` (empty groups only). `session move ID --project ID` changes membership while preserving running processes. UI and CLI call the same Rust registry methods; successful CLI changes refresh the sidebar automatically.
 
-Commands print readable text by default; errors go to stderr. For scripts, pass `--json` before the resource or after command arguments: successes are JSON on stdout (`{"ok":true,"data":...}`) and failures are JSON on stderr (`{"ok":false,"error":{"code":"...","message":"..."}}`). For example, `ongleet --json tab list`. Help remains plain text. Exit codes: 0 success, 2 invalid arguments/request, 3 application unavailable, 4 missing ID, 5 confirmation required, 6 operation failed, 7 permission denied, 8 protocol/size/timeout.
+Commands print readable text by default; errors go to stderr. For scripts, pass `--json` before the resource or after command arguments: successes are JSON on stdout (`{"ok":true,"data":...}`) and failures are JSON on stderr (`{"ok":false,"error":{"code":"...","message":"..."}}`). For example, `ongleet --json tab list`. Help remains plain text. Exit codes: 0 success, 2 invalid arguments/request, 3 application unavailable, 4 missing ID, 5 confirmation required, 6 operation failed, 7 permission denied, 8 protocol/size/timeout, 9 `tab wait` timeout, 10 terminal exited, closed or restarted during `tab wait`.
 
 Running-session closure and Quit require `--confirm`; without it no process is terminated. A timeout can occur after a mutation was committed: check state before retrying a creation.
 
@@ -598,6 +598,78 @@ ongleet tab input 42 --text 'echo hello' --enter
 Use a running terminal tab ID from `tab list --session ID`. Input works while hidden and does not require a connected frontend. Text is sent verbatim as UTF-8; `--enter` appends a carriage return. Embedded newlines/control characters retain their terminal meaning, so multiline text may execute commands even without `--enter`.
 
 Each request accepts at most 8 KiB including Enter and uses the existing bounded PTY input queue. Errors report oversized input, unavailable terminals or a busy queue. Success acknowledges the PTY write, not command completion. After a timeout or write failure, input may have partially or fully arrived; inspect the terminal before retrying.
+
+The response includes `data.token`, captured before the write. Use it with
+[`tab wait`](#waiting-for-terminals-and-agents) to wait for work that this input started.
+
+### Sending keys
+
+```bash
+ongleet tab keys 42 escape
+ongleet tab keys 42 ctrl+c
+ongleet tab keys 42 down down enter
+```
+
+Key names: `enter`, `tab`, `shift+tab`, `escape`, `backspace`, `delete`, `insert`,
+`home`, `end`, `pageup`, `pagedown`, `up`, `down`, `left`, `right`, `f1`–`f12`,
+`space`, `ctrl+LETTER` (and `ctrl+[ \ ] ^ _ ? @`), `alt+KEY`, modifier
+combinations on cursor, navigation and function keys (`ctrl+right`,
+`shift+pageup`), or one literal character such as `y`. At most 32 keys per
+request; an unknown name rejects the whole request before anything is written.
+
+Keys use xterm legacy encodings. Arrows, Home and End follow the terminal's DEC
+cursor key mode, read from the live Ghostty emulator; Kitty keyboard protocol
+encodings are not produced. Each key is a separate write, 50 ms apart, so a lone
+Escape is not merged with the following key. Unlike `tab input`, keys bypass
+Codex/Claude startup gating, so `escape` or `ctrl+c` can interrupt an agent at any
+time. Keys require an open terminal tab (hidden tabs work, and on-demand tabs are
+attached); success acknowledges writes, not their effect. The response includes
+`data.token`.
+
+### Waiting for terminals and agents
+
+```bash
+token=$(ongleet --json tab input 42 --text 'Review the diff' --enter | jq -r .data.token)
+ongleet --json tab wait 42 --after "$token" --until settled --timeout 900
+ongleet tab state 42 --args '{"lines":200}' --json
+
+ongleet tab input 43 --text 'npm test' --enter
+ongleet tab wait 43 --until exited --output 'Tests: .* passed'
+```
+
+`tab wait` blocks until one condition holds, without polling:
+
+- `--until STATES`: a comma list of `idle`, `working`, `done`, `blocked`, `error`,
+  `settled` (any of idle, done, blocked or error) and `exited`. States come from
+  `ong-codex`/`ong-claude` hooks or from [OSC 7501](#common-program-status-osc-7501)
+  reports, ranked like the sidebar (blocked, error, done, working, idle). Codex
+  and Claude hooks report idle rather than done when a turn ends. Programs without
+  status reports only support `exited` and `--output`.
+- `--output REGEX`: a multi-line regular expression (1 KiB maximum) matched against
+  the last `--lines` lines (default 50, maximum 500) of the terminal screen, read at
+  most four times per second after the frontend consumes new output.
+
+With `--after TOKEN` (from `tab input`, `tab keys` or a previous `tab wait`), a
+state only counts when it began after the token, and `--output` is checked only
+once output arrived after it. This prevents an agent that is still idle from
+satisfying the wait before it starts working. A quick working-then-idle turn still
+counts: OSC transitions are counted as they are parsed, and wrapper hooks count a
+newly completed response. Without a token, the current state or screen can match
+immediately. A matching screen line may still be older than the token, so prefer
+patterns that only new output produces.
+
+The result contains `reached` (the state name, `exited` or `output`), the current
+`state`, blocked `kind` (`permission`, `question` or `auth`), `exited` code, the
+`match` (at most 1 KiB) and a new `token`. `--timeout` defaults to 600 seconds
+(maximum 86,400) and exits with code 9 (`wait_timeout`). Process exit ends the wait
+with code 10 (`terminal_ended`) unless `exited` was requested; closing the tab,
+restarting it or quitting the application also ends it with code 10. A token is
+bound to one terminal runtime: after a restart it can no longer be used.
+
+The CLI waits in server slices of at most 20 seconds, so a wait never holds a
+control worker for long; at most four waits run at once and others fail with `busy`.
+`idle` means the agent finished its turn, not that the task succeeded: read the
+screen or the agent's output to decide what to do next.
 
 Bundled JavaScript plugins can use `sdk.pty.sendText(runtimeId, 'echo hello', { enter: true })` for their own attached terminal. `sdk.pty.input(runtimeId, bytes)` stays available for raw bytes. This SDK is scoped to the calling tab; it is not a standalone Node.js client.
 

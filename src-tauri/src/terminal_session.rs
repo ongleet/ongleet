@@ -1,4 +1,5 @@
 pub mod program_status;
+pub mod watch;
 use crate::system::{Cancellation, TerminalControl, TerminalService};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -131,6 +132,7 @@ pub struct TerminalSession {
     pub id: u64,
     pub previous_history: String,
     pub program_status: Arc<Mutex<program_status::Status>>,
+    pub watch: Arc<watch::Watch>,
     initial_cols: u16,
     initial_rows: u16,
     resources: Arc<(Mutex<Resources>, Condvar)>,
@@ -240,6 +242,9 @@ impl TerminalSession {
         let reader_flow = flow.clone();
         let program_status = Arc::new(Mutex::new(program_status::Status::default()));
         let reader_status = program_status.clone();
+        let watch = Arc::new(watch::Watch::new(id, false));
+        let reader_watch = watch.clone();
+        let reaper_watch = watch.clone();
         let status_input = input.clone();
         let reader_thread = std::thread::spawn(move || {
             let mut drained = 0usize;
@@ -266,8 +271,14 @@ impl TerminalSession {
                         break;
                     }
                     Ok(n) => {
-                        let (status_changed, reply) =
-                            reader_status.lock().unwrap().feed(&bytes[..n]);
+                        let (status_changed, reply) = {
+                            let mut status = reader_status.lock().unwrap();
+                            let result = status.feed(&bytes[..n]);
+                            if result.0 {
+                                reader_watch.set_osc(&status.records(), status.transitions);
+                            }
+                            result
+                        };
                         if let Some(bytes) = reply {
                             // Capability replies share the bounded writer; never block
                             // output ACKs or shutdown when input is saturated.
@@ -332,7 +343,14 @@ impl TerminalSession {
                     }
                 }
             }
-            let status_changed = reader_status.lock().unwrap().exit();
+            let status_changed = {
+                let mut status = reader_status.lock().unwrap();
+                let changed = status.exit();
+                if changed {
+                    reader_watch.set_osc(&status.records(), status.transitions);
+                }
+                changed
+            };
             if status_changed {
                 if let Some(output) = &reader_flow.0.lock().unwrap().output {
                     let _ = output.send(Output::ProgramStatus);
@@ -390,6 +408,7 @@ impl TerminalSession {
                 resources.input.take();
                 reaper_control.release();
             }
+            reaper_watch.exit(code);
             {
                 let mut flow = reaper_flow.0.lock().unwrap();
                 flow.draining = true;
@@ -426,6 +445,7 @@ impl TerminalSession {
             id,
             previous_history: String::new(),
             program_status,
+            watch,
             initial_cols: cols,
             initial_rows: rows,
             resources,
@@ -478,6 +498,9 @@ impl TerminalSession {
         flow.acked = seq;
         flow.dispatch();
         changed.notify_all();
+        drop(flow);
+        // ACK follows synchronous Ghostty parsing: screen reads now include it.
+        self.watch.output();
         Ok(())
     }
 
@@ -541,6 +564,7 @@ impl TerminalSession {
             cancel_read: self.cancel_read.clone(),
             flow: self.flow.clone(),
             closed: self.closed.clone(),
+            watch: self.watch.clone(),
         }
     }
 
@@ -558,6 +582,7 @@ pub(crate) struct TerminalClose {
     cancel_read: Arc<dyn Cancellation>,
     flow: Arc<(Mutex<Flow>, Condvar)>,
     closed: Arc<std::sync::atomic::AtomicBool>,
+    watch: Arc<watch::Watch>,
 }
 impl TerminalClose {
     pub(crate) fn execute(&self) -> Result<(), String> {
@@ -569,6 +594,7 @@ impl TerminalClose {
         self.cancel_read.cancel();
         self.flow.0.lock().unwrap().closed = true;
         self.flow.1.notify_all();
+        self.watch.close();
         let deadline = std::time::Instant::now() + Duration::from_secs(5);
         let mut resources = self.resources.0.lock().map_err(|e| e.to_string())?;
         while !resources.completed {

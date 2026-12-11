@@ -796,3 +796,86 @@ os.write(1, b'finished')
     );
     session.close().unwrap();
 }
+
+#[test]
+fn watch_orders_live_status_after_tokens_and_wakes_on_exit_and_close() {
+    use std::sync::mpsc::RecvTimeoutError;
+    let (output, receive) = channel();
+    let session = TerminalSession::spawn(
+        921,
+        launch(
+            r#"
+import os, sys
+os.write(1, b'\x1b]7501;state=idle\x07')
+sys.stdin.readline()
+os.write(1, b'\x1b]7501;state=working\x07working\n')
+os.write(1, b'\x1b]7501;state=idle\x1b\\ready\n')
+sys.stdin.readline()
+sys.exit(5)
+"#,
+        ),
+        output,
+    )
+    .unwrap();
+    let watch = session.watch.clone();
+    assert_eq!(watch.runtime(), 921);
+    // Unacknowledged output is not yet parsed by Ghostty, so it does not count.
+    let first = loop {
+        match receive
+            .recv_timeout(Duration::from_secs(5))
+            .expect("PTY stalled")
+        {
+            Output::Data { seq, .. } => break seq,
+            Output::Size { seq, .. } | Output::Ready { seq } => session.acknowledge(seq).unwrap(),
+            _ => {}
+        }
+    };
+    let (idle, reached) = watch.wait_until(Instant::now() + Duration::from_secs(5), |o| {
+        o.state == Some(program_status::State::Idle)
+    });
+    assert!(reached);
+    assert_eq!(idle.output, watch.observe().output);
+    session.acknowledge(first).unwrap();
+    assert!(watch.observe().output > idle.output);
+
+    let token = watch.token();
+    let consumer = {
+        let session_flow = &session;
+        std::thread::scope(|scope| {
+            let waiter = scope.spawn(|| {
+                watch.wait_until(Instant::now() + Duration::from_secs(10), |o| {
+                    o.since > token.status && o.state == Some(program_status::State::Idle)
+                })
+            });
+            session_flow.queue_text(b"go\n".to_vec(), false).unwrap();
+            loop {
+                match receive.recv_timeout(Duration::from_millis(100)) {
+                    Ok(
+                        Output::Data { seq, .. } | Output::Size { seq, .. } | Output::Ready { seq },
+                    ) => session_flow.acknowledge(seq).unwrap(),
+                    Ok(_) | Err(RecvTimeoutError::Timeout) if waiter.is_finished() => break,
+                    Ok(_) | Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => panic!("PTY channel closed"),
+                }
+            }
+            waiter.join().unwrap()
+        })
+    };
+    let (observed, reached) = consumer;
+    assert!(reached, "idle after working must follow the token");
+    assert!(observed.since > token.status);
+
+    session.queue_text(b"exit\n".to_vec(), false).unwrap();
+    let (exited, reached) = watch.wait_until(Instant::now() + Duration::from_secs(10), |o| {
+        o.exited.is_some()
+    });
+    assert!(reached);
+    assert_eq!(exited.exited, Some(5));
+    assert!(!exited.closed);
+    let mut session = session;
+    session.close().unwrap();
+    assert!(
+        watch.observe().closed,
+        "closing releases waiters bound to the runtime"
+    );
+}

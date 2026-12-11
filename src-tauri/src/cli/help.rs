@@ -20,7 +20,9 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("tab", "actions [--session ID]", "List available tab actions for this session with action IDs, plugin kinds, versions and copied configuration. Excludes external commands and unavailable plugins."),
     ("tab", "list [--session ID]", "List all plugin tab definitions, copied configuration, openings, observed status and restart eligibility."),
     ("tab", "create [--session ID] (--action ACTION_ID | --kind PLUGIN_ID) [--name NAME] [--config JSON]", "Open a fresh plugin tab from a configured project action, or directly from a type with --kind PLUGIN_ID. Discover action IDs with tab actions --session ID, and configuration fields with tab types. --config replaces the complete action configuration before launch. External command actions cannot open tabs."),
-    ("tab", "input ID --text TEXT [--enter]", "Send literal UTF-8 text to a running terminal, optionally followed by Enter (CR). Enter waits 500ms even with empty text, so it can submit a preceding text write. Codex startup/setup rejects input before writing; complete directory trust manually and retry after idle. Maximum 8 KiB including Enter. Codex prompt text uses negotiated bracketed paste; control keys and shell input remain raw. Success means PTY write, not command completion. After timeout, inspect the terminal before retrying: input may already have arrived."),
+    ("tab", "input ID --text TEXT [--enter]", "Send literal UTF-8 text to a running terminal, optionally followed by Enter (CR). Enter waits 500ms even with empty text, so it can submit a preceding text write. Codex startup/setup rejects input before writing; complete directory trust manually and retry after idle. Maximum 8 KiB including Enter. Codex prompt text uses negotiated bracketed paste; control keys and shell input remain raw. Success means PTY write, not command completion. After timeout, inspect the terminal before retrying: input may already have arrived. Returns data.token, captured before the write; pass it to tab wait --after."),
+    ("tab", "keys ID KEY [KEY...]", "Send 1 to 32 named keys as raw input, one write per key 50ms apart: enter, tab, shift+tab, escape, backspace, delete, insert, home, end, pageup, pagedown, up, down, left, right, f1-f12, space, ctrl+LETTER, alt+KEY, ctrl/alt/shift+arrow, or one literal character such as y. Arrows follow the terminal's cursor key mode. Works during agent startup so escape/ctrl+c can interrupt. Unknown names reject the whole batch before writing. Needs an open terminal tab; hidden tabs work. Returns data.token captured before the first key."),
+    ("tab", "wait ID [--until STATES] [--output REGEX] [--after TOKEN] [--lines N] [--timeout SECONDS]", "Block until a terminal reaches a status, prints matching output, or the timeout passes (default 600, maximum 86400 seconds). STATES is a comma list of idle, working, done, blocked, error, settled (idle/done/blocked/error) and exited. Status comes from Codex/Claude wrapper hooks or OSC 7501 reports; other programs only support exited and --output. With --after TOKEN (from tab input, keys or wait), a state must begin after the token and --output needs new output after it; without it the current state or screen may match at once. --output matches a regex (multi-line, 1 KiB maximum) against the last --lines screen lines (default 50, maximum 500), read at most four times per second. Exit and closure end the wait (exit code 10) unless exited is requested; a restarted tab never satisfies an older token. data.reached names the reached state or output; data.token orders the next wait. At most four waits run at once."),
     ("tab", "select ID", "Select an open tab without recreating plugin resources."),
     ("tab", "rename ID --name NAME", "Rename a tab definition."),
     ("tab", "reorder ID --position INDEX", "Move an open tab to a zero-based position."),
@@ -93,7 +95,11 @@ const AUTOMATION: &str = r#"AUTOMATION CONTRACT
   --confirm authorizes termination; use it only when that action is intended.
   A timeout can happen AFTER a change commits. Inspect list/status before
   retrying, especially create: retries can create duplicates.
-  tab input sends text with optional --enter. Reading screens is not implemented.
+  tab input sends text with optional --enter; tab keys sends named keys;
+  tab state reads the terminal screen. Each write returns data.token:
+  tab wait ID --after TOKEN --until settled waits for work started by that
+  write to finish. A token is bound to one terminal runtime.
+  idle means a turn ended, not that the task succeeded: read the screen.
   Generic tab operations: ongleet tab --help.
 
 EXIT CODES
@@ -101,6 +107,7 @@ EXIT CODES
   3 app unavailable          4 ID not found
   5 confirmation required    6 operation failed
   7 permission denied        8 protocol/size/timeout
+  9 wait timeout             10 terminal ended during a wait
 "#;
 
 pub(super) fn render(scope: &[String]) -> Result<String, RpcError> {
@@ -148,6 +155,9 @@ pub(super) fn render(scope: &[String]) -> Result<String, RpcError> {
         ),
         ("session", "create") => text.push_str(
             "\n--project defaults to ONGLEET_PROJECT_ID; an explicit option wins.\nDiscover project IDs: ongleet project list\n",
+        ),
+        ("tab", "wait") => text.push_str(
+            "\nExamples:\n  token=$(ongleet --json tab input 42 --text 'Review the diff' --enter | jq -r .data.token)\n  ongleet --json tab wait 42 --after \"$token\" --until settled --timeout 900\n  ongleet tab wait 43 --output 'Tests: .* passed' --until exited\nExit codes: 9 timeout, 10 terminal exited/closed/restarted.\n",
         ),
         ("tab", "configure") => text.push_str(
             "\n--config replaces the complete configuration, not a patch.\nFields and examples: ongleet tab types\nDiscover tab IDs: ongleet tab list\n",

@@ -27,6 +27,27 @@ export function TerminalContent({
   const [slow, setSlow] = useState(false);
   const inputActions = useRef<Promise<unknown>>(Promise.resolve());
   const queuedActions = useRef(0);
+  // Text and key writes share one FIFO so their bytes never interleave.
+  const queueInput = <T,>(
+    signal: AbortSignal,
+    write: (terminal: TerminalFrontend) => Promise<T>,
+  ) => {
+    if (queuedActions.current >= 4)
+      throw new SdkError('limit_exceeded', 'Terminal interaction queue exceeds limit');
+    queuedActions.current++;
+    const task = inputActions.current
+      .catch(() => {})
+      .then(() => {
+        if (signal.aborted) throw new SdkError('cancelled', 'Interaction cancelled');
+        if (!frontend.current) throw new SdkError('unavailable', 'Terminal unavailable');
+        return write(frontend.current);
+      })
+      .finally(() => {
+        queuedActions.current--;
+      });
+    inputActions.current = task;
+    return task;
+  };
   useTabInteractions(
     {
       state: (args) => {
@@ -34,26 +55,12 @@ export function TerminalContent({
         return frontend.current.interactionState(args.lines as number | undefined);
       },
       actions: {
-        'send-text': (args, { signal }) => {
-          if (queuedActions.current >= 4)
-            throw new SdkError('limit_exceeded', 'Terminal interaction queue exceeds limit');
-          queuedActions.current++;
-          const task = inputActions.current
-            .catch(() => {})
-            .then(() => {
-              if (signal.aborted) throw new SdkError('cancelled', 'Interaction cancelled');
-              if (!frontend.current) throw new SdkError('unavailable', 'Terminal unavailable');
-              return frontend.current.sendText(
-                args.text as string,
-                args.enter as boolean | undefined,
-              );
-            })
-            .finally(() => {
-              queuedActions.current--;
-            });
-          inputActions.current = task;
-          return task;
-        },
+        'send-text': (args, { signal }) =>
+          queueInput(signal, (terminal) =>
+            terminal.sendText(args.text as string, args.enter as boolean | undefined),
+          ),
+        'send-keys': (args, { signal }) =>
+          queueInput(signal, (terminal) => terminal.sendKeys(args.keys)),
       },
     },
     interactionReady,
