@@ -625,4 +625,41 @@ mod tests {
             .unwrap();
         assert!(receiver.recv().unwrap().unwrap_err().contains("64 KiB"));
     }
+    #[test]
+    fn meeting_room_examples_and_results_match_declared_schemas() {
+        let manifest = crate::plugins::manifest("meeting-room").unwrap();
+        let interactions = &manifest["interactions"];
+        let state = &interactions["state"];
+        for example in state["examples"].as_array().unwrap() {
+            validate(&example["args"], &state["inputSchema"]).unwrap();
+        }
+        assert!(validate(&json!({"limit":101}), &state["inputSchema"]).is_err());
+        let message = |id: u64, tab: Value| json!({"id":id,"tabId":tab,"author":"Agent","text":"x".repeat(4096),"at":"2026-12-11T00:00:00Z"});
+        let result = json!({
+            "summary":"2 participant(s), 2 message(s)",
+            "data":{
+                "participants":[{"tabId":11,"name":"Claude"}],
+                "messages":[message(1, Value::Null), message(2, json!(11))],
+                "lastMessageId":2,"paused":false,"loading":false,"error":null
+            },
+            "observedAt":null,"stale":false
+        });
+        validate(&result, &state["outputSchema"]).unwrap();
+        for (name, action) in interactions["actions"].as_object().unwrap() {
+            for example in action["examples"].as_array().unwrap() {
+                validate(&example["args"], &action["inputSchema"])
+                    .unwrap_or_else(|e| panic!("{name}: {e}"));
+                if !example["result"].is_null() {
+                    validate(&example["result"], &action["outputSchema"])
+                        .unwrap_or_else(|e| panic!("{name}: {e}"));
+                }
+            }
+        }
+        let post = &interactions["actions"]["post"]["inputSchema"];
+        assert!(validate(&json!({"text":"x".repeat(4097)}), post).is_err());
+        assert!(validate(&json!({"text":"Hi","fromTabId":0}), post).is_err());
+        let skipped =
+            json!({"id":1,"deliveredTo":[],"skipped":[{"tabId":4,"reason":"unavailable"}]});
+        validate(&skipped, &interactions["actions"]["post"]["outputSchema"]).unwrap();
+    }
 }

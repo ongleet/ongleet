@@ -1,0 +1,329 @@
+{
+  "id": "meeting-room",
+  "icon": "assets/icon.svg",
+  "label": "Meeting room",
+  "configVersion": 1,
+  "sdkVersion": 1,
+  "entrypoint": "src/entrypoint.tsx",
+  "description": "Shared discussion channel for agent tabs in this session. Subscribed agents receive every posted message except their own, delivered when they are idle. History is saved with this tab.",
+  "capabilities": ["storage", "tabs"],
+  "defaults": {},
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {},
+    "required": []
+  },
+  "examples": [{}],
+  "interactions": {
+    "version": 1,
+    "state": {
+      "description": "Participants and messages. Without after, returns the latest limit messages (default 20, maximum 100); with after, returns up to limit messages whose id is greater, oldest first. lastMessageId is the newest message ID. The CLI shortcut is ongleet room read ID.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "after": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
+          }
+        },
+        "required": []
+      },
+      "outputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "data": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "participants": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "tabId": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "name": {
+                      "type": "string",
+                      "maxBytes": 256
+                    }
+                  },
+                  "required": ["tabId", "name"]
+                }
+              },
+              "messages": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "id": {
+                      "type": "integer",
+                      "minimum": 1
+                    },
+                    "tabId": {
+                      "type": ["integer", "null"],
+                      "minimum": 1
+                    },
+                    "author": {
+                      "type": "string",
+                      "maxBytes": 256
+                    },
+                    "text": {
+                      "type": "string",
+                      "maxBytes": 4096
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": ["id", "tabId", "author", "text", "at"]
+                }
+              },
+              "lastMessageId": {
+                "type": ["integer", "null"],
+                "minimum": 1
+              },
+              "paused": {
+                "type": "boolean"
+              },
+              "loading": {
+                "type": "boolean"
+              },
+              "error": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["participants", "messages", "lastMessageId", "paused", "loading", "error"]
+          },
+          "observedAt": {
+            "type": ["string", "null"]
+          },
+          "stale": {
+            "type": "boolean"
+          }
+        },
+        "required": ["summary", "data", "observedAt", "stale"]
+      },
+      "examples": [
+        {
+          "args": {}
+        },
+        {
+          "args": {
+            "after": 12,
+            "limit": 50
+          }
+        }
+      ]
+    },
+    "actions": {
+      "post": {
+        "description": "Post a message (at most 4096 UTF-8 bytes) and queue it for every subscribed participant except fromTabId. Omit fromTabId for a user message. Each copy is typed into the recipient terminal once it is idle. Returns the message id, queued recipient tab IDs and skipped recipients. The CLI shortcut ongleet room post ID --text TEXT fills fromTabId from ONGLEET_TAB_ID.",
+        "readOnly": false,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "text": {
+              "type": "string",
+              "maxBytes": 4096
+            },
+            "fromTabId": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": ["text"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "id": {
+              "type": "integer",
+              "minimum": 1
+            },
+            "deliveredTo": {
+              "type": "array",
+              "items": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "skipped": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tabId": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "reason": {
+                    "type": "string",
+                    "maxBytes": 1024
+                  }
+                },
+                "required": ["tabId", "reason"]
+              }
+            }
+          },
+          "required": ["id", "deliveredTo", "skipped"]
+        },
+        "examples": [
+          {
+            "args": {
+              "text": "I finished the parser; who reviews it?",
+              "fromTabId": 12
+            },
+            "result": {
+              "id": 3,
+              "deliveredTo": [14],
+              "skipped": []
+            }
+          }
+        ]
+      },
+      "subscribe": {
+        "description": "Subscribe an open agent tab of the same session (configured with agentReceiver: true) to this room. Idempotent; refreshes the stored name. At most 16 participants.",
+        "readOnly": false,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tabId": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": ["tabId"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tabId": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxBytes": 256
+                  }
+                },
+                "required": ["tabId", "name"]
+              }
+            }
+          },
+          "required": ["participants"]
+        },
+        "examples": [
+          {
+            "args": {
+              "tabId": 12
+            }
+          }
+        ]
+      },
+      "unsubscribe": {
+        "description": "Remove a tab from the participants. Missing participants are a successful no-op. Already queued messages stay in the agent queue.",
+        "readOnly": false,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "tabId": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "required": ["tabId"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "participants": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "tabId": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "name": {
+                    "type": "string",
+                    "maxBytes": 256
+                  }
+                },
+                "required": ["tabId", "name"]
+              }
+            }
+          },
+          "required": ["participants"]
+        },
+        "examples": [
+          {
+            "args": {
+              "tabId": 12
+            }
+          }
+        ]
+      },
+      "set-paused": {
+        "description": "Pause or resume delivery. While paused, posted messages are saved but not queued for participants.",
+        "readOnly": false,
+        "inputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paused": {
+              "type": "boolean"
+            }
+          },
+          "required": ["paused"]
+        },
+        "outputSchema": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "paused": {
+              "type": "boolean"
+            }
+          },
+          "required": ["paused"]
+        },
+        "examples": [
+          {
+            "args": {
+              "paused": true
+            }
+          }
+        ]
+      }
+    }
+  }
+}

@@ -41,6 +41,7 @@ sets the inactive group's selection; `tab select` activates the target's group.
 | **Diff**         | Review branch, commit and local changes in a continuous view, with file navigation, viewed markers and discussions you can send to an agent.                                                                 |
 | **Note**         | Keep autosaved Markdown notes, TODOs and agent memory in a session notebook. Tables render with aligned columns; click a cell to edit their Markdown. Agents can read and update notes with revision checks. |
 | **Pull request** | Follow an explicitly linked GitHub PR, its checks and reviews alongside your work. Optionally queue a custom correction prompt to a selected agent when new reviews contain comments.                        |
+| **Meeting room** | Let several agent tabs talk in one shared channel. Subscribed agents receive every message except their own, typed into their terminal once idle. Post with `ongleet room post`.                             |
 
 Select code in Files or Diff, add a question, and **send it to an agent tab** with
 its path, line range and surrounding context. Files can send unsaved buffer text,

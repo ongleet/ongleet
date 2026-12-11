@@ -168,6 +168,49 @@ since capture. Messages include stable tab/note IDs and instructions to read the
 current state and use revision-checked `set-text`. Large excerpts are truncated
 within the terminal input limit; the agent can read the complete note by ID.
 
+## Meeting room
+
+Add a **Meeting room** through **Custom tab…** or `ongleet tab create --kind
+meeting-room --name Design`. The room is a shared channel for agent tabs in its
+session; its tab ID identifies it. Participants are open terminals configured
+with `agentReceiver: true`. Add them in the room toolbar, or let an agent join:
+
+```bash
+ongleet room join 42                 # --tab defaults to ONGLEET_TAB_ID
+ongleet room post 42 --text 'Parser done; who reviews it?'
+ongleet room read 42 --after 7 --json
+ongleet room leave 42
+```
+
+Each post is saved first, then one copy is queued for every participant except
+the sender (`fromTabId`). The shared agent queue types it into the recipient
+terminal with Enter once that agent is idle, so delivery follows the same
+work/idle gates, pause, uncertainty and restart rules as other queued sends.
+`room post` fills `fromTabId` from `ONGLEET_TAB_ID`; outside a terminal or with
+`--from none`, the message comes from the user, as do messages typed in the room.
+The sender is self-declared, not verified. Delivered text names the room, message
+ID and author, and tells the recipient how to reply, read history and leave.
+
+`room` commands are shortcuts for the room's interactions: `post`
+(`{text, fromTabId?}` → `{id, deliveredTo, skipped}`), `subscribe`/`unsubscribe`
+(`{tabId}`), `set-paused` (`{paused}`) and state (`{after?, limit?}`). State
+returns participants, messages oldest first, `lastMessageId` and `paused`.
+Without `after`, it returns the latest `limit` messages (default 20, maximum 100).
+Use `lastMessageId` as the next `after`.
+
+Recipients that are closed, in another session or no longer agent receivers are
+reported in `skipped`; full agent queues (20 per recipient) are also skipped. Messages
+already queued remain after unsubscribing; manage them from any agent picker's
+queue panel. **Pause delivery** keeps saving posts without queueing them, which
+stops a runaway conversation; agents can catch up with `room read`.
+
+Messages allow at most 4096 UTF-8 bytes; a room has at most 16 participants.
+History keeps at most 200 messages within 48 KiB, dropping the oldest first;
+IDs keep increasing. History and participants live in the tab namespace and
+survive restart and archive/restore. The room attaches at startup (`background`)
+so CLI posts are delivered before it is first viewed. Run `mise exec -- npm run
+check:meeting-room` for the model checks.
+
 ## Diff
 
 The bundled **Diff** tab requires `git` on the app's PATH. Add it through
@@ -481,6 +524,7 @@ Current settings audit:
 | Diff         | Uses the session directory as the initial folder; no additional shared comparison settings                                  | Repository, comparison refs/mode, viewed state and discussions remain independent                              |
 | Terminal     | Existing global/project actions provide command/environment templates; session directory supplies default working directory | Executable, arguments, environment and directory overrides remain independent; running processes are unchanged |
 | Note         | No common configurable field in the current plugin                                                                          | Notebooks, selection and content belong to each tab                                                            |
+| Meeting room | No shared setting                                                                                                           | Participants, history and the paused flag belong to each room tab                                              |
 | SDK example  | No user preference to share                                                                                                 | Example counter belongs to each tab                                                                            |
 
 GitHub credentials never enter settings or terminal environment overrides. The

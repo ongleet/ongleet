@@ -1,0 +1,355 @@
+import { useEffect, useRef, useState } from 'react';
+import { t } from '../../../i18n';
+import { Button, Select, TabPanel, Textarea } from '../../../components/Controls';
+import { Checkbox } from '../../../components/Checkbox';
+import { agentQueues } from '../../../components/agent-queue-service';
+import { availableSendTargets } from '../../../components/tab-send';
+import type { AgentTarget } from '../../../components/agent-recipient';
+import { SdkError, useSdk, useTabInteractions, type PluginSdk } from '../../../sdk';
+import type { PluginContentProps } from '../../types';
+import {
+  deliveryText,
+  MAX_MESSAGE_BYTES,
+  RoomModel,
+  type Participant,
+  type RoomMessage,
+} from './model';
+import '../assets/meeting-room.css';
+
+type Delivery = { queued: number[]; skipped: { tabId: number; reason: string }[] };
+const encoder = new TextEncoder();
+
+/** Queue one copy per recipient; the shared agent queue waits until each agent is idle. */
+async function deliver(
+  sdk: PluginSdk,
+  sessionId: number,
+  room: { tabId: number; name: string },
+  message: RoomMessage,
+  recipients: Participant[],
+): Promise<Delivery> {
+  const delivery: Delivery = { queued: [], skipped: [] };
+  if (!recipients.length) return delivery;
+  const { tabs } = await sdk.tabs.list({ sessionId });
+  for (const recipient of recipients) {
+    const target = tabs.find((tab) => tab.id === recipient.tabId && tab.sessionId === sessionId);
+    if (!target?.isOpen || !target.agentReceiver) {
+      delivery.skipped.push({ tabId: recipient.tabId, reason: 'unavailable' });
+      continue;
+    }
+    try {
+      agentQueues().enqueue(sessionId, recipient.tabId, {
+        sourceId: room.tabId,
+        text: deliveryText(room, message, { ...recipient, name: target.name }),
+        label: `Meeting room ${room.name}: #${message.id}`,
+      });
+      delivery.queued.push(recipient.tabId);
+    } catch (error) {
+      delivery.skipped.push({
+        tabId: recipient.tabId,
+        reason: error instanceof Error ? error.message : String(error),
+      });
+    }
+  }
+  return delivery;
+}
+
+function Content({ tab, session, visible }: PluginContentProps) {
+  const sdk = useSdk();
+  const [, render] = useState(0);
+  const [room] = useState(
+    () =>
+      new RoomModel(
+        {
+          read: () => sdk.storage.read('tab'),
+          replace: (revision, value) => sdk.storage.replace('tab', revision, 1, value),
+        },
+        () => render((value) => value + 1),
+      ),
+  );
+  const [targets, setTargets] = useState<AgentTarget[]>([]);
+  const [choice, setChoice] = useState<number>();
+  const [draft, setDraft] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [status, setStatus] = useState('');
+  const [error, setError] = useState('');
+  const log = useRef<HTMLOListElement>(null);
+  const identity = { tabId: tab.id, name: tab.name };
+
+  useEffect(() => {
+    void room.load().catch(() => {});
+  }, [room]);
+
+  // Metadata events cover tab openings, closures, renames and agent opt-in changes.
+  useEffect(() => {
+    let active = true;
+    let dispose: (() => void) | undefined;
+    const refresh = () =>
+      void availableSendTargets(sdk.tabs, session.id, tab.id)
+        .then((list) => {
+          if (active) setTargets(list.map(({ id, name }) => ({ id, name })));
+        })
+        .catch(() => {});
+    void sdk.storage
+      .subscribe(refresh)
+      .then((unsubscribe) => {
+        if (active) dispose = unsubscribe;
+        else unsubscribe();
+      })
+      .catch(() => {});
+    refresh();
+    return () => {
+      active = false;
+      dispose?.();
+    };
+  }, [sdk, session.id, tab.id]);
+
+  const lastId = room.room.messages.at(-1)?.id;
+  useEffect(() => {
+    if (visible && log.current) log.current.scrollTop = log.current.scrollHeight;
+  }, [lastId, visible]);
+
+  async function resolveAuthor(fromTabId: unknown) {
+    if (fromTabId === undefined || fromTabId === null) return { tabId: null, name: 'User' };
+    const id = fromTabId as number;
+    const participant = room.room.participants.find((p) => p.tabId === id);
+    const listed = (await sdk.tabs.list()).tabs.find((candidate) => candidate.id === id);
+    if (!listed) throw new SdkError('invalid_arguments', `Unknown sender tab ${id}.`);
+    return { tabId: id, name: listed.name || participant?.name || `Tab ${id}` };
+  }
+
+  async function post(
+    author: { tabId: number | null; name: string },
+    text: string,
+    signal?: AbortSignal,
+  ) {
+    const result = await room.post(author, text, signal);
+    const delivery = result.paused
+      ? {
+          queued: [],
+          skipped: result.recipients.map((p) => ({ tabId: p.tabId, reason: 'paused' })),
+        }
+      : await deliver(sdk, session.id, identity, result.message, result.recipients);
+    setStatus(
+      result.paused
+        ? t('Message #{id} saved; delivery is paused.', { id: result.message.id })
+        : t('Message #{id} queued for {count} participant(s).', {
+            id: result.message.id,
+            count: delivery.queued.length,
+          }) +
+            (delivery.skipped.length
+              ? ' ' +
+                t('Not delivered to tabs: {ids}.', {
+                  ids: delivery.skipped.map((s) => s.tabId).join(', '),
+                })
+              : ''),
+    );
+    return { id: result.message.id, deliveredTo: delivery.queued, skipped: delivery.skipped };
+  }
+
+  async function subscribe(tabId: number, signal?: AbortSignal) {
+    if (tabId === tab.id)
+      throw new SdkError('invalid_arguments', 'A room cannot subscribe to itself.');
+    const listed = (await sdk.tabs.list({ sessionId: session.id })).tabs.find(
+      (candidate) => candidate.id === tabId && candidate.sessionId === session.id,
+    );
+    if (!listed)
+      throw new SdkError('invalid_arguments', `Tab ${tabId} is not in this room's session.`);
+    if (!listed.agentReceiver)
+      throw new SdkError(
+        'invalid_arguments',
+        `Tab ${tabId} is not an agent receiver; enable "agentReceiver" in its configuration.`,
+      );
+    return room.subscribe({ tabId, name: listed.name }, signal);
+  }
+
+  useTabInteractions({
+    state: (args) => {
+      const limit = (args.limit as number | undefined) ?? 20;
+      const messages = room.read(args.after as number | undefined, limit);
+      return {
+        summary: room.loading
+          ? 'Loading meeting room'
+          : `${room.room.participants.length} participant(s), ${room.room.messages.length} message(s)${room.room.paused ? ', delivery paused' : ''}`,
+        data: {
+          participants: room.room.participants,
+          messages,
+          lastMessageId: room.room.messages.at(-1)?.id ?? null,
+          paused: room.room.paused,
+          loading: room.loading,
+          error: room.error || null,
+        },
+        observedAt: room.observedAt,
+        stale: room.loading || !!room.error,
+      };
+    },
+    actions: {
+      post: async (args, { signal }) =>
+        post(await resolveAuthor(args.fromTabId), args.text as string, signal),
+      subscribe: async (args, { signal }) => ({
+        participants: await subscribe(args.tabId as number, signal),
+      }),
+      unsubscribe: async (args, { signal }) => ({
+        participants: await room.unsubscribe(args.tabId as number, signal),
+      }),
+      'set-paused': async (args, { signal }) => ({
+        paused: await room.setPaused(args.paused as boolean, signal),
+      }),
+    },
+  });
+
+  async function act(action: () => Promise<unknown>) {
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+      return true;
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : String(failure));
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function send() {
+    if (await act(() => post({ tabId: null, name: 'User' }, draft))) setDraft('');
+  }
+
+  const candidates = targets.filter(
+    (target) => !room.room.participants.some((p) => p.tabId === target.id),
+  );
+  const draftBytes = encoder.encode(draft.trim()).length;
+  const disabled = room.loading || busy;
+  return (
+    <TabPanel
+      className="plugin-panel meeting-room-panel"
+      id={`tab-panel-${tab.id}`}
+      aria-labelledby={`tab-${tab.id}`}
+      hidden={!visible}
+    >
+      <div className="meeting-room-toolbar">
+        <ul className="meeting-room-participants" aria-label={t('Participants')}>
+          {room.room.participants.map((participant) => (
+            <li key={participant.tabId}>
+              <span title={t('Tab {id}', { id: participant.tabId })}>{participant.name}</span>
+              <Button
+                aria-label={t('Remove {name}', { name: participant.name })}
+                title={t('Remove {name}', { name: participant.name })}
+                disabled={disabled}
+                onClick={() => void act(() => room.unsubscribe(participant.tabId))}
+              >
+                <span aria-hidden="true">×</span>
+              </Button>
+            </li>
+          ))}
+          {!room.room.participants.length && <li className="muted">{t('No participants yet')}</li>}
+        </ul>
+        <Select
+          aria-label={t('Agent to add')}
+          value={choice ?? ''}
+          disabled={disabled || !candidates.length}
+          onChange={(event) =>
+            setChoice(event.target.value ? Number(event.target.value) : undefined)
+          }
+        >
+          <option value="">
+            {candidates.length ? t('Add an agent…') : t('No other agent in this session')}
+          </option>
+          {candidates.map((target) => (
+            <option key={target.id} value={target.id}>
+              {target.name}
+            </option>
+          ))}
+        </Select>
+        <Button
+          disabled={disabled || choice === undefined}
+          onClick={() =>
+            void act(async () => {
+              await subscribe(choice!);
+              setChoice(undefined);
+            })
+          }
+        >
+          {t('Add')}
+        </Button>
+        <label className="meeting-room-pause">
+          <Checkbox
+            checked={room.room.paused}
+            disabled={disabled}
+            onChange={(event) => void act(() => room.setPaused(event.target.checked))}
+          />
+          {t('Pause delivery')}
+        </label>
+      </div>
+      <ol className="meeting-room-log" ref={log} aria-label={t('Messages')} aria-live="polite">
+        {room.room.messages.map((message) => (
+          <li key={message.id} className={message.tabId === null ? 'meeting-room-user' : undefined}>
+            <div className="meeting-room-meta">
+              <strong>{message.tabId === null ? t('You') : message.author}</strong>
+              <span>
+                #{message.id} · {new Date(message.at).toLocaleTimeString()}
+              </span>
+            </div>
+            <div className="meeting-room-text">{message.text}</div>
+          </li>
+        ))}
+        {!room.loading && !room.room.messages.length && (
+          <li className="muted">
+            {t('No messages yet. Agents post with: ongleet room post {id} --text "…"', {
+              id: tab.id,
+            })}
+          </li>
+        )}
+      </ol>
+      <form
+        className="meeting-room-composer"
+        onSubmit={(event) => {
+          event.preventDefault();
+          void send();
+        }}
+      >
+        <Textarea
+          aria-label={t('Message')}
+          placeholder={t('Message all participants (Ctrl+Enter to send)')}
+          value={draft}
+          disabled={disabled}
+          onChange={(event) => setDraft(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+              event.preventDefault();
+              void send();
+            }
+          }}
+        />
+        <Button
+          type="submit"
+          disabled={disabled || !draft.trim() || draftBytes > MAX_MESSAGE_BYTES}
+        >
+          {t('Send')}
+        </Button>
+      </form>
+      {(error || room.error) && <p role="alert">{error || room.error}</p>}
+      <div className="plugin-statusbar" role="status">
+        {status || t('Room tab {id}', { id: tab.id })} · {draftBytes} / {MAX_MESSAGE_BYTES}
+      </div>
+    </TabPanel>
+  );
+}
+
+function ConfigurationEditor() {
+  return (
+    <p>
+      {t(
+        'A shared channel for agents in this session. Subscribed agents receive every message except their own; history is saved with this tab.',
+      )}
+    </p>
+  );
+}
+
+export default {
+  // Attached at startup so CLI posts are delivered before the room is first viewed.
+  background: true,
+  Content,
+  ConfigurationEditor,
+  toDraft: JSON.stringify,
+  fromDraft: JSON.parse,
+};

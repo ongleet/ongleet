@@ -663,4 +663,29 @@ export const fr: Record<string, string> = {
   'Configuration (YAML)': 'Configuration (YAML)',
   'Unsaved configuration changes': 'Modifications de configuration non enregistrées',
   'Configuration saved.': 'Configuration enregistrée.',
+  'Meeting room': 'Salle de réunion',
+  'Message #{id} saved; delivery is paused.':
+    'Message n°{id} enregistré ; la distribution est en pause.',
+  'Message #{id} queued for {count} participant(s).':
+    'Message n°{id} mis en file pour {count} participant(s).',
+  'Not delivered to tabs: {ids}.': 'Non distribué aux onglets : {ids}.',
+  Participants: 'Participants',
+  'Tab {id}': 'Onglet {id}',
+  'Remove {name}': 'Retirer {name}',
+  'No participants yet': 'Aucun participant pour l’instant',
+  'Agent to add': 'Agent à ajouter',
+  'Add an agent…': 'Ajouter un agent…',
+  'No other agent in this session': 'Aucun autre agent dans cette session',
+  Add: 'Ajouter',
+  'Pause delivery': 'Suspendre la distribution',
+  Messages: 'Messages',
+  You: 'Vous',
+  'No messages yet. Agents post with: ongleet room post {id} --text "…"':
+    'Aucun message pour l’instant. Les agents publient avec : ongleet room post {id} --text "…"',
+  Message: 'Message',
+  'Message all participants (Ctrl+Enter to send)':
+    'Message à tous les participants (Ctrl+Entrée pour envoyer)',
+  'Room tab {id}': 'Salle, onglet {id}',
+  'A shared channel for agents in this session. Subscribed agents receive every message except their own; history is saved with this tab.':
+    'Un canal partagé entre les agents de cette session. Les agents abonnés reçoivent chaque message sauf les leurs ; l’historique est enregistré avec cet onglet.',
 };

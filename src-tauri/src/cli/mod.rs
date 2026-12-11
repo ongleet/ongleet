@@ -50,10 +50,12 @@ fn absolute(value: String) -> Result<String, RpcError> {
 pub fn parse(args: Vec<String>) -> Result<Invocation, RpcError> {
     let session = std::env::var_os("ONGLEET_SESSION_ID");
     let project = std::env::var_os("ONGLEET_PROJECT_ID");
+    let tab = std::env::var_os("ONGLEET_TAB_ID");
     parse_with_context(
         args,
         session.as_ref().map(|s| s.to_string_lossy()).as_deref(),
         project.as_ref().map(|s| s.to_string_lossy()).as_deref(),
+        tab.as_ref().map(|s| s.to_string_lossy()).as_deref(),
     )
 }
 
@@ -61,6 +63,7 @@ fn parse_with_context(
     args: Vec<String>,
     session: Option<&str>,
     project: Option<&str>,
+    tab: Option<&str>,
 ) -> Result<Invocation, RpcError> {
     let mut args = args;
     if args.first().is_some_and(|arg| arg == "--json") {
@@ -120,6 +123,9 @@ fn parse_with_context(
             }
         };
         return Ok(Invocation::Request(command));
+    }
+    if resource == "room" {
+        return room(verb, &args[2..], tab).map(Invocation::Request);
     }
     let needs_id = matches!(
         (resource, verb),
@@ -565,6 +571,100 @@ fn parse_with_context(
         return Err(invalid(format!("Unknown option: {key}")));
     }
     Ok(Invocation::Request(command))
+}
+
+/// Meeting-room shortcuts translate to the room tab's declared interactions;
+/// the caller's own tab comes from ONGLEET_TAB_ID so it never receives its message.
+fn room(verb: &str, args: &[String], context: Option<&str>) -> Result<Command, RpcError> {
+    let mut args = args.iter();
+    let id = positive(args.next().ok_or_else(|| invalid("Missing room tab ID"))?)?;
+    let mut options = BTreeMap::new();
+    while let Some(key) = args.next() {
+        // Option values are literal: message text may itself start with "--".
+        if key == "--json" {
+            continue;
+        }
+        if !key.starts_with("--") {
+            return Err(invalid(format!("Unexpected argument: {key}")));
+        }
+        let value = args
+            .next()
+            .ok_or_else(|| invalid(format!("Missing value for {key}")))?;
+        if options.insert(key.as_str(), value.clone()).is_some() {
+            return Err(invalid(format!("Duplicate option: {key}")));
+        }
+    }
+    let number = |value: String, name: &str| {
+        value
+            .parse::<u64>()
+            .map_err(|_| invalid(format!("{name} must be a nonnegative integer")))
+    };
+    let caller = |explicit: Option<String>, required: bool| -> Result<Option<u64>, RpcError> {
+        match explicit {
+            Some(value) if value == "none" && !required => Ok(None),
+            Some(value) => positive(&value).map(Some),
+            None => match context {
+                Some(value) => positive(value).map(Some).map_err(|_| {
+                    invalid("ONGLEET_TAB_ID must be a positive integer; pass the tab explicitly")
+                }),
+                None if required => Err(invalid(
+                    "Required option: --tab (or ONGLEET_TAB_ID inside a Ongleet terminal)",
+                )),
+                None => Ok(None),
+            },
+        }
+    };
+    let (operation, arguments) = match verb {
+        "post" => {
+            let text = options
+                .remove("--text")
+                .ok_or_else(|| invalid("Required option: --text"))?;
+            if text.trim().is_empty() || text.trim().len() > 4096 {
+                return Err(invalid("Message text must contain 1 to 4096 UTF-8 bytes"));
+            }
+            let mut arguments = serde_json::json!({ "text": text });
+            if let Some(from) = caller(options.remove("--from"), false)? {
+                arguments["fromTabId"] = from.into();
+            }
+            ("post", arguments)
+        }
+        "read" => {
+            let mut arguments = serde_json::json!({});
+            if let Some(after) = options.remove("--after") {
+                arguments["after"] = number(after, "--after")?.into();
+            }
+            if let Some(limit) = options.remove("--limit") {
+                let limit = number(limit, "--limit")?;
+                if !(1..=100).contains(&limit) {
+                    return Err(invalid("--limit must be between 1 and 100"));
+                }
+                arguments["limit"] = limit.into();
+            }
+            ("state", arguments)
+        }
+        "join" | "leave" => {
+            let tab = caller(options.remove("--tab"), true)?.unwrap();
+            let operation = if verb == "join" {
+                "subscribe"
+            } else {
+                "unsubscribe"
+            };
+            (operation, serde_json::json!({ "tabId": tab }))
+        }
+        _ => {
+            return Err(invalid(
+                "Use room post, read, join or leave; see ongleet room --help",
+            ))
+        }
+    };
+    if let Some(key) = options.keys().next() {
+        return Err(invalid(format!("Unknown option: {key}")));
+    }
+    Ok(Command::TabInteraction {
+        id,
+        operation: operation.into(),
+        args: arguments,
+    })
 }
 
 fn execute(

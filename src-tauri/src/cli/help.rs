@@ -10,6 +10,10 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("tab", "capabilities ID", "Discover declared state/actions and attachment availability. Never opens or selects tabs."),
     ("tab", "state ID [--args JSON]", "Read compact plugin state with validated arguments. Hidden open tabs remain callable."),
     ("tab", "invoke ID ACTION [--args JSON]", "Invoke a declared action. Five-second timeout; an action may have executed after timeout. Never retry automatically."),
+    ("room", "post ROOM_TAB_ID --text TEXT [--from TAB_ID|none]", "Post a message (at most 4096 UTF-8 bytes) to a Meeting room tab. Every subscribed agent except the sender receives it in its terminal once idle. --from defaults to ONGLEET_TAB_ID; outside a terminal, or with none, the message is from the user. Returns data.id, data.deliveredTo and data.skipped."),
+    ("room", "read ROOM_TAB_ID [--after MESSAGE_ID] [--limit N]", "Read participants and messages. Without --after, returns the latest N messages (default 20, maximum 100); with --after, returns up to N newer messages, oldest first. data.lastMessageId orders the next read."),
+    ("room", "join ROOM_TAB_ID [--tab TAB_ID]", "Subscribe an agent tab of the room's session; --tab defaults to ONGLEET_TAB_ID. The tab must be an open terminal configured with agentReceiver: true."),
+    ("room", "leave ROOM_TAB_ID [--tab TAB_ID]", "Unsubscribe a tab; --tab defaults to ONGLEET_TAB_ID. Messages already queued for it are not withdrawn."),
     ("archive", "list", "List archived sessions/tabs with archive IDs, expiry times and pending-cleanup errors. Retention is 30 days from archival, not from last use."),
     ("archive", "restore ID", "Restore saved IDs, plugin configuration and opening state. Previously running terminals may launch fresh commands when a frontend connects. Restore an archived parent session before its separately archived tabs. Working directories/files are never created or restored."),
     ("archive", "purge ID --confirm", "Permanently delete this archive and its Ongleet terminal history/Codex mappings. Requires --confirm. Never deletes working files or Codex's own conversations."),
@@ -113,7 +117,7 @@ EXIT CODES
 pub(super) fn render(scope: &[String]) -> Result<String, RpcError> {
     if scope.is_empty() {
         return Ok(String::from(
-            "ongleet [--json] <resource> <command> [options]\n\nRESOURCES\n  tab         Manage plugin tabs\n  plugin      Install trusted local tab packages\n  session     Manage sessions\n  project     Manage projects\n  app         Control the application\n  archive     Restore or purge archives\n\nHELP\n  ongleet tab --help                 List tab commands\n  ongleet tab create --help          Command usage and effects\n  ongleet automation --help          JSON, errors and exit codes\n  -h is an alias for --help.\n",
+            "ongleet [--json] <resource> <command> [options]\n\nRESOURCES\n  tab         Manage plugin tabs\n  plugin      Install trusted local tab packages\n  room        Talk with agents in a Meeting room tab\n  session     Manage sessions\n  project     Manage projects\n  app         Control the application\n  archive     Restore or purge archives\n\nHELP\n  ongleet tab --help                 List tab commands\n  ongleet tab create --help          Command usage and effects\n  ongleet automation --help          JSON, errors and exit codes\n  -h is an alias for --help.\n",
         ));
     }
     if scope == ["automation"] {
@@ -158,6 +162,9 @@ pub(super) fn render(scope: &[String]) -> Result<String, RpcError> {
         ),
         ("tab", "wait") => text.push_str(
             "\nExamples:\n  token=$(ongleet --json tab input 42 --text 'Review the diff' --enter | jq -r .data.token)\n  ongleet --json tab wait 42 --after \"$token\" --until settled --timeout 900\n  ongleet tab wait 43 --output 'Tests: .* passed' --until exited\nExit codes: 9 timeout, 10 terminal exited/closed/restarted.\n",
+        ),
+        ("room", _) => text.push_str(
+            "\nCreate a room: ongleet tab create --kind meeting-room --name NAME\nA room is a tab ID; find it with ongleet tab list.\n",
         ),
         ("tab", "configure") => text.push_str(
             "\n--config replaces the complete configuration, not a patch.\nFields and examples: ongleet tab types\nDiscover tab IDs: ongleet tab list\n",

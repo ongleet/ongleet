@@ -1,7 +1,7 @@
 use super::*;
 
 fn parse(args: Vec<String>) -> Result<Invocation, RpcError> {
-    super::parse_with_context(args, None, None)
+    super::parse_with_context(args, None, None, None)
 }
 fn args(values: &[&str]) -> Vec<String> {
     values.iter().map(|s| s.to_string()).collect()
@@ -223,7 +223,8 @@ fn terminal_context_supplies_defaults_with_explicit_options_taking_precedence() 
         if verb == "create" {
             values.extend(["--action", "bash"]);
         }
-        let invocation = super::parse_with_context(args(&values), Some("12"), Some("9")).unwrap();
+        let invocation =
+            super::parse_with_context(args(&values), Some("12"), Some("9"), None).unwrap();
         match invocation {
             Invocation::Request(
                 Command::TabList { session_id }
@@ -233,7 +234,8 @@ fn terminal_context_supplies_defaults_with_explicit_options_taking_precedence() 
             _ => panic!("Expected session-targeted command"),
         }
         values.extend(["--session", "5"]);
-        let invocation = super::parse_with_context(args(&values), Some("invalid"), None).unwrap();
+        let invocation =
+            super::parse_with_context(args(&values), Some("invalid"), None, None).unwrap();
         match invocation {
             Invocation::Request(
                 Command::TabList { session_id }
@@ -247,7 +249,8 @@ fn terminal_context_supplies_defaults_with_explicit_options_taking_precedence() 
         super::parse_with_context(
             args(&["session", "create", "--name", "New"]),
             Some("12"),
-            Some("9")
+            Some("9"),
+            None
         )
         .unwrap(),
         Invocation::Request(Command::SessionCreate { project_id: 9, .. })
@@ -256,17 +259,23 @@ fn terminal_context_supplies_defaults_with_explicit_options_taking_precedence() 
         super::parse_with_context(
             args(&["session", "create", "--name", "New", "--project", "2"]),
             None,
-            Some("invalid")
+            Some("invalid"),
+            None
         )
         .unwrap(),
         Invocation::Request(Command::SessionCreate { project_id: 2, .. })
     ));
     for value in [None, Some(""), Some("0"), Some("bad")] {
-        assert!(super::parse_with_context(args(&["tab", "list"]), value, None).is_err());
+        assert!(super::parse_with_context(args(&["tab", "list"]), value, None, None).is_err());
     }
     // Context does not silently retarget destructive commands.
-    assert!(super::parse_with_context(args(&["session", "close"]), Some("12"), Some("9")).is_err());
-    assert!(super::parse_with_context(args(&["tab", "delete"]), Some("12"), Some("9")).is_err());
+    assert!(
+        super::parse_with_context(args(&["session", "close"]), Some("12"), Some("9"), None)
+            .is_err()
+    );
+    assert!(
+        super::parse_with_context(args(&["tab", "delete"]), Some("12"), Some("9"), None).is_err()
+    );
 }
 
 #[test]
@@ -403,7 +412,7 @@ fn configuration_commands_preserve_file_content_and_require_explicit_targets() {
         vec!["project", "config"],
     ] {
         assert!(
-            super::parse_with_context(args(&values), Some("12"), Some("9")).is_err(),
+            super::parse_with_context(args(&values), Some("12"), Some("9"), None).is_err(),
             "{values:?}"
         );
     }
@@ -829,4 +838,75 @@ fn wait_repeats_bounded_slices_and_binds_the_first_runtime() {
     )
     .unwrap();
     assert_eq!(response.error.unwrap().exit_code(), 10);
+}
+
+#[test]
+fn room_shortcuts_target_declared_interactions_and_default_to_the_calling_tab() {
+    let room = |values: &[&str], tab: Option<&str>| {
+        super::parse_with_context(args(values), Some("3"), None, tab)
+    };
+    let request = |values: &[&str], tab: Option<&str>| match room(values, tab).unwrap() {
+        Invocation::Request(Command::TabInteraction {
+            id,
+            operation,
+            args,
+        }) => (id, operation, args),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        request(
+            &["room", "post", "42", "--text", "--json is literal"],
+            Some("7")
+        ),
+        (
+            42,
+            "post".into(),
+            serde_json::json!({"text": "--json is literal", "fromTabId": 7})
+        )
+    );
+    assert_eq!(
+        request(
+            &["room", "post", "42", "--text", "Hi", "--from", "none"],
+            Some("7")
+        )
+        .2,
+        serde_json::json!({"text": "Hi"})
+    );
+    assert_eq!(
+        request(&["--json", "room", "post", "42", "--text", "Hi"], None).2,
+        serde_json::json!({"text": "Hi"})
+    );
+    assert_eq!(
+        request(
+            &["room", "read", "42", "--after", "5", "--limit", "10", "--json"],
+            None
+        ),
+        (
+            42,
+            "state".into(),
+            serde_json::json!({"after": 5, "limit": 10})
+        )
+    );
+    assert_eq!(
+        request(&["room", "join", "42"], Some("7")),
+        (42, "subscribe".into(), serde_json::json!({"tabId": 7}))
+    );
+    assert_eq!(
+        request(&["room", "leave", "42", "--tab", "9"], Some("7")),
+        (42, "unsubscribe".into(), serde_json::json!({"tabId": 9}))
+    );
+    let long = "x".repeat(4097);
+    for values in [
+        vec!["room", "join", "42"],
+        vec!["room", "post", "42"],
+        vec!["room", "post", "42", "--text", "  "],
+        vec!["room", "post", "42", "--text", long.as_str()],
+        vec!["room", "read", "42", "--limit", "0"],
+        vec!["room", "read", "42", "--unknown", "1"],
+        vec!["room", "post", "x", "--text", "Hi"],
+        vec!["room", "invite", "42"],
+    ] {
+        assert!(room(&values, None).is_err(), "{values:?}");
+    }
+    assert!(room(&["room", "post", "42", "--text", "Hi"], Some("bad")).is_err());
 }
