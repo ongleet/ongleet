@@ -161,9 +161,11 @@ with (directory / 'driver.log').open('w') as log:
         native.wait_for(lambda: client.js("return document.querySelector('.session-tags')?.innerText.includes('SDK tag')"), 'SDK tag refresh')
         listed = plugins.sdk(client, first, 'session', 'listTags')
         assert [tag['name'] for tag in listed] == ['SDK tag', agent_name, 'Backend']
-        assert client.js("return document.querySelector('.session-tag[title=\"SDK tag\"]').style.color") == 'rgb(0, 0, 0)'
+        assert client.js("return document.querySelector('.session-tag[title=\"SDK tag\"] .session-tag-dot').style.backgroundColor") == 'rgb(68, 85, 102)'
+        assert client.js("return getComputedStyle(document.querySelector('.session-tag[title=\"SDK tag\"]')).backgroundColor") == 'rgba(0, 0, 0, 0)'
         plugins.sdk(client, first, 'session', 'addTag', {'name':'SDK tag','background':'#123456','priority':200})
         assert len([tag for tag in plugins.sdk(client, first, 'session', 'listTags') if tag['name'] == 'SDK tag']) == 1
+        native.wait_for(lambda: client.js("return document.querySelector('.session-tag[title=\"SDK tag\"] .session-tag-dot')?.style.backgroundColor === 'rgb(18, 52, 86)'"), 'background-only tag uses a dot')
         plugins.sdk(client, first, 'session', 'removeTag', 'SDK tag')
         created = cli('tab', 'create', '--session', session, '--action', 'codex')
         second = next(t['id'] for s in created['sessions'] if s['id'] == session for t in s['tabs'] if t['id'] != first)

@@ -507,7 +507,7 @@ Session tags appear in the sidebar and in `session list` / `session config`. The
 
 Names are unique case-insensitively, trimmed and limited to 1–40 characters without controls. Adding an existing name replaces its style and priority without creating a duplicate or changing other tags. Removing a missing name succeeds without changes. Background and dot are independent optional `#RRGGBB` colors; omitted colors are absent.
 
-Text contrast adapts to the background. Priority defaults to 0 (signed 32-bit integer); larger values come first, preserving existing order among ties. Up to 16 tags persist across restarts and archival/restoration. Bulk replacement is not exposed by the CLI or SDK.
+Sidebar tags use plain text and a colored dot, without a border or background. The dot color takes precedence; when absent, the background color supplies the dot instead. Priority defaults to 0 (signed 32-bit integer); larger values come first, preserving existing order among ties. Up to 16 tags persist across restarts and archival/restoration. Bulk replacement is not exposed by the CLI or SDK.
 
 IDs are stable positive integers returned by list/create, not names or list indexes. Reorder positions are zero-based within the session's project. Omitting `--directory` on creation uses the group's root; relative paths resolve from the CLI's current directory. Creating a session selects it and opens its first configured terminal action through the connected frontend, including when the window is hidden.
 
