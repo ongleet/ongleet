@@ -25,6 +25,36 @@ def check(
     wait_for(lambda: client.js("return document.querySelector('.session-pane:not([hidden]) [role=tab][aria-selected=true]')?.id==='tab-'+arguments[0]", second), 'manual terminal opening selects new tab')
     mark('Manual terminal openings automatically select the new terminal')
     wait_for(lambda: client.state(second), 'second split terminal')
+    wait_for(lambda: "TICK=" in client.screen(second), "second terminal streaming")
+
+    def process_labels(tab):
+        return {line.split()[0] for line in client.screen(tab).splitlines() if line.startswith("PID=")}
+
+    first_label, = process_labels(first)
+    second_label, = process_labels(second)
+    assert first_label != second_label
+    for tab, expected, other in [(first, first_label, second_label), (second, second_label, first_label)] * 5:
+        # Capture glyphs on the resumed canvas as well as checking Ghostty's buffer.
+        client.js("""
+            const id = arguments[0];
+            const ctx = document.querySelector('#tab-panel-'+id+' canvas').getContext('2d');
+            const draw = ctx.fillText;
+            window.resumePaint = '';
+            ctx.fillText = function(text, ...args) {
+                window.resumePaint += text;
+                return draw.call(this, text, ...args);
+            };
+            window.restorePaint = () => { ctx.fillText = draw; };
+            document.getElementById('tab-'+id).click();
+        """, tab)
+        try:
+            wait_for(lambda: client.js("return document.getElementById('tab-panel-'+arguments[0]).getClientRects().length > 0", tab), "terminal visible")
+            wait_for(lambda: expected in client.js("return window.resumePaint"), "resumed canvas draws its own PID")
+            assert other not in client.js("return window.resumePaint"), "Canvas drew another PTY"
+            assert process_labels(tab) == {expected}, "Resumed buffer contains another PTY"
+        finally:
+            client.js("window.restorePaint(); delete window.restorePaint; delete window.resumePaint")
+    mark('Ten switches preserve distinct process labels in both terminal buffers and canvas draws')
     client.js("window.splitOriginal=document.getElementById('tab-panel-'+arguments[0]); document.getElementById('tab-'+arguments[0]).dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:150,clientY:100}))", second)
     client.click("//div[@role='menu']//button[normalize-space()='Split Right']", 'xpath')
     wait_for(lambda: client.js("return document.querySelectorAll('.session-pane:not([hidden]) .group-header').length===2"), 'two group headers')

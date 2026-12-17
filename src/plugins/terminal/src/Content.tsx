@@ -1,7 +1,7 @@
 import { t } from '../../../i18n';
 import { TabPanel } from '../../../components/Controls';
 import { useSdk, useTabInteractions, SdkError } from '../../../sdk';
-import { useEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
 import { TerminalFrontend, type ProcessStatus } from './frontend';
 import type { PluginTab } from '../../types';
 type Report = (error: unknown) => void;
@@ -67,7 +67,7 @@ export function TerminalContent({
   );
   const report: Report = (error) => setError(String(error));
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const terminal = new TerminalFrontend(
       host.current!,
       tab.id,
@@ -116,7 +116,8 @@ export function TerminalContent({
       finishAttachment();
     };
   }, [tab.id, reportStatus, markRestoring]);
-  useEffect(() => {
+  // Repaint the resumed canvas before WebKit presents the newly visible panel.
+  useLayoutEffect(() => {
     frontend.current?.setVisible(visible);
   }, [visible]);
 

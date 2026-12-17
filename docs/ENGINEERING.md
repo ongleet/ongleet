@@ -75,6 +75,9 @@ PTYs, sockets, files and cgroups.
 
 ## Terminal contracts
 
+Share the compiled Ghostty module only. Each emulator owns a separate WASM
+instance so recycled viewport allocations cannot cross terminal boundaries.
+
 Rust owns PTYs. Keep controllers across renders and navigation. Preserve raw
 bytes, bounded queues and ACK backpressure until frontend consumption. Hidden
 terminals must consume output without animation frames. Idle terminals must not

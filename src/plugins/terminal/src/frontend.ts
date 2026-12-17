@@ -7,7 +7,7 @@ import {
 } from '../../../sdk';
 import {
   FitAddon,
-  Ghostty,
+  type Ghostty,
   Terminal,
   LinkDetector,
   OSC8LinkProvider,
@@ -28,7 +28,7 @@ import { TerminalLinks } from '../../../terminal-links';
 import { TerminalOsc } from '../../../terminal-osc';
 import { terminalSelectionText, attachTerminalSelection } from '../../../terminal-selection';
 
-const loadGhostty = createEngineLoader(() => Ghostty.load(wasmUrl));
+const loadGhostty = createEngineLoader(wasmUrl);
 // Lets applications distinguish a lone Escape from a following key sequence.
 const KEY_INTERVAL_MS = 50;
 

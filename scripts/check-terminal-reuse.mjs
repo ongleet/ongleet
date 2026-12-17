@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { Ghostty } from 'ghostty-web';
+import { createEngineLoader } from '../src/engine-loader.ts';
 import { consumeOutput, initializeTerminal, SCROLLBACK_LINES } from '../src/byte-transport.ts';
 
 const wasm = await readFile(
   new URL('../node_modules/ghostty-web/ghostty-vt.wasm', import.meta.url),
 );
-const engine = await Ghostty.load(`data:application/wasm;base64,${wasm.toString('base64')}`);
+const load = createEngineLoader(`data:application/wasm;base64,${wasm.toString('base64')}`);
 const encoder = new TextEncoder();
 const config = { scrollbackLimit: SCROLLBACK_LINES };
-const sibling = engine.createTerminal(80, 24, config);
+const sibling = (await load()).createTerminal(80, 24, config);
 initializeTerminal(sibling);
 consumeOutput(sibling, Array.from(encoder.encode('independent sibling café 日本語 🙂')));
 const text = (terminal, row) =>
@@ -21,7 +21,7 @@ const text = (terminal, row) =>
     .trimEnd();
 try {
   for (let iteration = 0; iteration < 30; iteration++) {
-    const previous = engine.createTerminal(80, 24, config);
+    const previous = (await load()).createTerminal(80, 24, config);
     try {
       consumeOutput(
         previous,
@@ -35,7 +35,7 @@ try {
     } finally {
       previous.free();
     }
-    const fresh = engine.createTerminal(80, 24, config);
+    const fresh = (await load()).createTerminal(80, 24, config);
     try {
       const [cols, rows] = [
         [80, 24],
@@ -63,7 +63,7 @@ try {
     }
   }
   console.log(
-    'PASS: 30 create/close cycles with shared WASM, resize, alternate screens and flood; new screens/modes are clean and sibling state is unchanged',
+    'PASS: 30 create/close cycles with isolated WASM, resize, alternate screens and flood; new screens/modes are clean and sibling state is unchanged',
   );
 } finally {
   sibling.free();
