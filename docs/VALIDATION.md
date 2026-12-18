@@ -1005,3 +1005,22 @@ directly launched Codex composer previewed 16 on its alternate screen.
 Both final input lines matched. This does not cover multiline editing,
 agent suggestions or agent restoration. Claude did not reach a verified
 input prompt. Zsh, macOS and Windows still need interactive validation.
+
+### Deletion under latency (Linux, 2026-12-18)
+
+With 100 ms simulated RTT, an isolated Bash trial typed 20 letters, sent
+12 Backspaces in one WebDriver action and checked the eight remaining
+letters with the CLI before typing two replacements. The previous client
+took 1,472 ms to observe the shortened line. The first run with pipelined
+edits took 571 ms, with a provisional Canvas erase at 18 ms. A separate
+Codex trial showed the full provisional erase at 19 ms and the shortened
+line at 574 ms. CLI polling includes its own scheduling overhead. These
+are single trials, not percentiles or measurements on OVH.
+
+The automated predictive fixture also withholds the PTY response to 12
+Backspaces. It checks the overlay while the CLI still sees the original
+line, then confirms all edits in one redraw. Passed at 100 and 200 ms RTT.
+
+With navigation also pipelined, the Bash trial appended two replacement
+letters, moved left eight times and issued six forward Deletes. The final
+line matched and the last three Deletes were previewed after observation.

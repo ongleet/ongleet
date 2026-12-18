@@ -80,3 +80,50 @@ ordered.push(encoder.encode('\r'));
 assert.equal(failures.length, 2);
 assert.equal(writes.length, 18);
 console.log('PASS: eight writes, cumulative completion, bounded bytes and cancellation');
+
+const edits = [];
+const editing = new TerminalInputQueue(
+  (bytes, seq) => new Promise((resolve) => edits.push({ bytes, seq, resolve })),
+  assert.fail,
+  true,
+);
+const sequence = [
+  'a',
+  '\x7f',
+  'b',
+  '\b',
+  '\x1b[3~',
+  '\x1b[D',
+  '\x1bOC',
+  '\x1b[H',
+  ...'\x7f'.repeat(12),
+];
+for (const key of [...sequence, '\r']) editing.push(encoder.encode(key));
+assert.equal(edits.length, 8);
+edits[7].resolve();
+await Promise.resolve();
+assert.equal(edits.length, 9);
+assert.deepEqual(
+  edits.flatMap((e) => e.bytes),
+  Array.from(encoder.encode(sequence.join(''))),
+);
+edits[8].resolve();
+await Promise.resolve();
+assert.deepEqual(edits[9].bytes, [13]);
+console.log('PASS: edits pipeline in order and Enter waits for all edits');
+
+for (const control of ['\r', '\x1b[200~', '\x1b[201~', '\x1b', '\x03', '\x1b[1;5D']) {
+  const calls = [];
+  const guarded = new TerminalInputQueue(
+    (bytes) => new Promise((resolve) => calls.push({ bytes, resolve })),
+    assert.fail,
+    true,
+  );
+  guarded.push(encoder.encode('a'));
+  guarded.push(encoder.encode(control));
+  assert.equal(calls.length, 1);
+  calls[0].resolve();
+  await Promise.resolve();
+  assert.deepEqual(calls[1].bytes, Array.from(encoder.encode(control)));
+  calls[1].resolve();
+}

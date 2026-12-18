@@ -1,7 +1,15 @@
 const CHUNK = 8192;
 const LIMIT = 65536;
 
-type Batch = { bytes: number[]; text: boolean };
+type Batch = { bytes: number[]; editable: boolean };
+
+// Plain editing and navigation keys share the ordered window. Keep
+// other controls, especially Enter and paste delimiters, separate.
+function isEditable(bytes: Uint8Array) {
+  if (bytes.every((b) => b >= 32 || b === 8)) return true;
+  if (bytes[0] !== 27 || bytes.length > 4) return false;
+  return /^\x1b(?:\[3~|[O\[][ABCDHF])$/.test(String.fromCharCode(...bytes));
+}
 
 export class TerminalInputQueue {
   private batches: Batch[] = [];
@@ -30,13 +38,13 @@ export class TerminalInputQueue {
       return;
     }
     this.queued += bytes.length;
-    const text = bytes.every((b) => b >= 32 && b !== 127);
+    const editable = isEditable(bytes);
     const tail = this.batches.at(-1);
-    if (text && tail?.text && tail.bytes.length + bytes.length <= CHUNK) {
+    if (editable && tail?.editable && tail.bytes.length + bytes.length <= CHUNK) {
       tail.bytes.push(...bytes);
     } else {
       for (let i = 0; i < bytes.length; i += CHUNK)
-        this.batches.push({ bytes: Array.from(bytes.subarray(i, i + CHUNK)), text });
+        this.batches.push({ bytes: Array.from(bytes.subarray(i, i + CHUNK)), editable });
     }
     this.flush();
   }
@@ -44,12 +52,12 @@ export class TerminalInputQueue {
   private flush() {
     while (!this.stopped && this.batches.length && this.pending.size < this.window) {
       // Never submit Enter or a paste delimiter after a partial failed write.
-      if (!this.batches[0].text && this.pending.size) return;
+      if (!this.batches[0].editable && this.pending.size) return;
       const batch = this.batches.shift()!;
       const seq = this.next++;
       this.pending.set(seq, batch.bytes.length);
       void this.send(batch.bytes, seq);
-      if (!batch.text) return;
+      if (!batch.editable) return;
     }
   }
 

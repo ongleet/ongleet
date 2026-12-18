@@ -153,8 +153,17 @@ def benchmark(browser, directory, cli, native_vt, rtt, predictive=False):
           f"median={statistics.median(results):.1f} p95={sorted(results)[int(.95*len(results))]:.1f}", flush=True)
 
     if predictive and rtt >= 50:
-        # Keep a mismatch pending long enough to inspect the official screen.
+        # Hold back PTY output so only the overlay can show the erasure.
         (directory / "next2").touch()
+        browser.keys("\ue003" * 12)
+        wait(lambda: (directory / "erased").exists(), "ordered Backspace burst")
+        assert browser.js("return !!document.querySelector('.terminal-echo')")
+        assert sample in str(cli("tab", "state", str(tab)))
+        (directory / "confirm").touch()
+        wait(lambda: not browser.js("return !!document.querySelector('.terminal-echo')"), "confirmed erase")
+        lines = cli("tab", "state", str(tab))["state"]["data"]["lines"]
+        assert sample[:-12] in str(lines) and sample[:-11] not in str(lines)
+        # Keep a mismatch pending long enough to inspect the official screen.
         browser.keys("Z")
         wait(lambda: browser.js("return !!document.querySelector('.terminal-echo')"), "visible prediction")
         assert "Z" not in "\n".join(cli("tab", "state", str(tab))["state"]["data"]["lines"])
@@ -244,6 +253,12 @@ with open("typed","wb",buffering=0) as received:
             received.write(data)
         while not os.path.exists(f"next{trial}"):
             time.sleep(.01)
+for _ in range(12):
+    assert os.read(0,1) in (b'\x7f', b'\x08')
+open("erased","w").close()
+while not os.path.exists("confirm"):
+    time.sleep(.01)
+os.write(1,b"\b \b"*12)
 assert os.read(0,1)==b'Z'
 while not os.path.exists("correct"):
     time.sleep(.01)

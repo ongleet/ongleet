@@ -129,7 +129,9 @@ Local clients keep one output record in flight. On attach the optional
 `inputGeneration` field enables up to eight concurrent keyboard requests.
 Older clients and servers retain one outstanding write. The frontend
 limits pending and queued bytes together to 64 KiB, with up to 8 KiB per
-request. Enter and escape sequences wait for earlier text to complete.
+request. Text, Backspace (BS or DEL), Delete (CSI 3 ~), unmodified arrows,
+Home and End share this window.
+Enter, paste delimiters and other escape sequences wait for earlier edits.
 
 Each numbered request waits outside the registry lock for its turn in
 `terminal_session/input.rs`. Only the next sequence may enter the PTY writer.
@@ -140,9 +142,12 @@ stream. Reattach to start a new generation. Input is never retransmitted.
 CLI and agent writes retain their existing paths.
 
 The optional predictive echo canvas observes matching keyboard and data
-events. Only parsed Ghostty cells and cursor advancement confirm characters.
-Three consecutive matches with a median above 30 ms enable previews at
-a blank suffix. At most 128 unconfirmed single-cell characters are tracked
+events. Only parsed Ghostty cells and cursor position confirm edits. A redraw can
+confirm a prefix of queued insertions and deletions together.
+Three consecutive matches with a median above 30 ms enable previews for
+appends and simple single-cell deletions. The overlay shifts existing
+pixels for a visible suffix and skips wide or combined cells. At most
+128 unconfirmed single-cell edits are tracked
 for one second from the oldest pending key. Divergence, mode or cursor
 changes, scrolling, focus loss and replay clear the overlay. The terminal
 plugin saves only the mode in its tab namespace. The preview never enters

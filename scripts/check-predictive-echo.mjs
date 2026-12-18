@@ -130,3 +130,56 @@ overlay.output();
 nextFrame();
 assert.equal(overlay.prediction.tracking, false);
 overlay.reset();
+
+const bs = '\x7f';
+const del = '\x1b[3~';
+const erase = warmed();
+erase.input('d', row('abc'), 300);
+erase.input(bs, row('abc'), 310);
+erase.input(bs, row('abc'), 320);
+assert.deepEqual(erase.preview, { x: 2, y: 2, text: '' });
+assert.equal(erase.eraseRegion.end, 4);
+erase.observe(row('abcd'), 370);
+assert.equal(erase.eraseRegion.end, 5);
+erase.observe(row('ab'), 405);
+assert.equal(erase.preview, undefined);
+erase.input('é', row('ab'), 415);
+assert.equal(erase.preview.text, 'é');
+erase.observe(row('ab!'), 460);
+assert.equal(erase.tracking, false);
+
+const replace = warmed();
+for (const key of [bs, bs, 'x', 'c']) replace.input(key, row('abc'), 300);
+assert.deepEqual(replace.preview, { x: 1, y: 2, text: 'xc' });
+replace.observe(row('axc'), 360);
+assert.equal(replace.preview, undefined);
+
+const forward = new Prediction();
+const middle = (text) => ({ ...row('>' + text), x: 1 });
+for (const [i, text] of ['abcde', 'bcde', 'cde'].entries()) {
+  forward.input(del, middle(text), i * 100);
+  forward.observe(middle(text.slice(1)), i * 100 + 60);
+}
+forward.input(del, middle('de'), 300);
+assert.deepEqual(forward.preview, { x: 1, y: 2, text: '' });
+assert.deepEqual(forward.eraseRegion, { end: 3, source: 2, remaining: 1 });
+forward.observe(middle('e'), 360);
+assert.equal(forward.preview, undefined);
+for (const [key, screen] of [
+  [bs, row('')],
+  [bs, row('\uFFFD')],
+  [del, middle('')],
+  [del, middle('\uFFFD')],
+  [bs, row('› ', 12)],
+]) {
+  const echo = new Prediction();
+  echo.input(key, screen, 0);
+  assert.equal(echo.tracking, false);
+}
+console.log('PASS: pending and confirmed erasure, mixed edits, forward delete and complex cells');
+
+const prompt = new Prediction();
+prompt.input('a', row('$ '), 0);
+prompt.input(bs, row('$ '), 5);
+prompt.input(bs, row('$ '), 10);
+assert.equal(prompt.tracking, false);

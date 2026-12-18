@@ -1,20 +1,46 @@
 import type { Terminal } from 'ghostty-web';
 
-// One UTF-16 unit per physical cell. Only append to a blank line suffix.
+// One UTF-16 unit per physical cell. Never split a wide or combined cell.
 type Screen = { x: number; y: number; mode: number; line: string };
 const secret =
   /password|passphrase|mot de passe|secret|one[- ]time|verification code|auth(?:entication)? code|\b(?:pin|otp|token)\b/i;
 const printable = /^[ -~À-ÖØ-öø-ÿ]$/;
 
+const backspace = '\x7f';
+const forwardDelete = '\x1b[3~';
+
+function edit(screen: Screen, key: string): Screen | undefined {
+  const { x, line } = screen;
+  if (key === backspace || key === forwardDelete) {
+    const index = key === backspace ? x - 1 : x;
+    // Keep the Codex prompt and complex glyphs untouched. Forward Delete
+    // needs a visible change because it does not move the cursor.
+    if (
+      index < (screen.mode & 12 ? 2 : 0) ||
+      index >= line.length ||
+      line.slice(index).includes('\uFFFD') ||
+      (key === forwardDelete && !line.slice(x).trim())
+    )
+      return;
+    return { ...screen, x: index, line: line.slice(0, index) + line.slice(index + 1) + ' ' };
+  }
+  if (!printable.test(key) || line.slice(x).trim() || x + 1 >= line.length) return;
+  return { ...screen, x: x + 1, line: line.slice(0, x) + key + line.slice(x + 1) };
+}
+
 export class Prediction {
   private anchor?: Screen;
-  private pending = '';
+  private pending: string[] = [];
+  private projected?: Screen;
+  private inputStart = 0;
   private sent: number[] = [];
   private delays: number[] = [];
 
   reset() {
     this.anchor = undefined;
-    this.pending = '';
+    this.pending = [];
+    this.projected = undefined;
+    this.inputStart = 0;
     this.sent = [];
     this.delays = [];
   }
@@ -30,29 +56,48 @@ export class Prediction {
   get preview() {
     if (
       !this.anchor ||
-      !this.pending ||
+      !this.projected ||
+      !this.pending.length ||
       this.delays.length < 3 ||
       this.delays.filter((ms) => ms > 30).length < 2
     )
       return;
-    return { x: this.anchor.x, y: this.anchor.y, text: this.pending };
+    const { x: cursor, y, line } = this.projected;
+    const x = Math.min(this.anchor.x, cursor);
+    let start = 0;
+    while (start < x && line[start] === this.anchor.line[start]) start++;
+    return { x: start, y, text: line.slice(start, cursor) };
+  }
+
+  get eraseRegion() {
+    if (!this.anchor || !this.projected) return;
+    const remaining = Math.max(0, this.projected.line.trimEnd().length - this.projected.x);
+    return {
+      end: Math.max(this.anchor.x + 1, this.anchor.line.trimEnd().length),
+      source: this.anchor.line.trimEnd().length - remaining,
+      remaining,
+    };
   }
 
   input(text: string, screen: Screen | undefined, now: number) {
     this.observe(screen, now);
+    // A held key must not provisionally erase the prompt before a typed run.
+    if (!this.anchor && screen && printable.test(text)) this.inputStart = screen.x;
+    const next = screen && edit(this.projected ?? screen, text);
     if (
       !screen ||
-      !printable.test(text) ||
+      !next ||
+      next.x < this.inputStart ||
       secret.test(screen.line) ||
-      screen.line.slice(screen.x).trim() ||
-      this.pending.length >= 128 ||
-      screen.x + this.pending.length + 1 >= screen.line.length
+      secret.test(next.line) ||
+      this.pending.length >= 128
     ) {
       this.reset();
       return;
     }
     this.anchor = screen;
-    this.pending += text;
+    this.projected = next;
+    this.pending.push(text);
     this.sent.push(now);
   }
 
@@ -71,16 +116,19 @@ export class Prediction {
       this.reset();
       return;
     }
-    const count = screen.x - old.x;
-    if (
-      count < 0 ||
-      count > this.pending.length ||
-      screen.line !==
-        old.line.slice(0, old.x) + this.pending.slice(0, count) + old.line.slice(screen.x)
-    ) {
-      this.reset();
-      return;
+    if (screen.x === old.x && screen.line === old.line) return;
+    // A redraw can combine multiple insertions and deletions. Only accept
+    // a prefix whose entire line and cursor agree with Ghostty.
+    let candidate = old;
+    let count = 0;
+    for (const key of this.pending) {
+      const next = edit(candidate, key);
+      if (!next) return this.reset();
+      candidate = next;
+      count++;
+      if (candidate.x === screen.x && candidate.line === screen.line) break;
     }
+    if (candidate.x !== screen.x || candidate.line !== screen.line) return this.reset();
     for (const sent of this.sent.splice(0, count)) {
       this.delays.push(now - sent);
       if (this.delays.length > 3) this.delays.shift();
@@ -167,18 +215,20 @@ export class EchoOverlay {
       event.ctrlKey ||
       event.altKey ||
       event.metaKey ||
-      !printable.test(event.key)
+      (!printable.test(event.key) && event.key !== 'Backspace' && event.key !== 'Delete')
     ) {
       this.reset();
       return;
     }
-    this.key = event.key;
+    this.key =
+      event.key === 'Backspace' ? backspace : event.key === 'Delete' ? forwardDelete : event.key;
     queueMicrotask(() => {
       this.key = undefined;
     });
   }
 
   input(text: string) {
+    if (text === '\b' && this.key === backspace) text = backspace;
     if (this.key !== text) return this.reset();
     this.key = undefined;
     this.prediction.input(text, echoScreen(this.term, this.executable), performance.now());
@@ -236,7 +286,8 @@ export class EchoOverlay {
     const { charWidth: w, charHeight: h } = renderer;
     const canvas = this.canvas ?? document.createElement('canvas');
     const scale = window.devicePixelRatio || 1;
-    const width = (text.length + 1) * w;
+    const region = this.prediction.eraseRegion!;
+    const width = Math.max(text.length + 1, region.end - x) * w;
     canvas.className = 'terminal-echo';
     canvas.style.left = x * w + 'px';
     canvas.style.top = y * h + 'px';
@@ -257,6 +308,22 @@ export class EchoOverlay {
         ? `rgb(${cell.bg_r}, ${cell.bg_g}, ${cell.bg_b})`
         : (theme?.background ?? '#000');
     ctx.fillRect(0, 0, width, h);
+    // Shift existing pixels, preserving styles without reprinting hidden text.
+    if (region.remaining > 0) {
+      const source = renderer.getCanvas();
+      const ratio = source.width / (this.term.cols * w);
+      ctx.drawImage(
+        source,
+        region.source * w * ratio,
+        y * h * ratio,
+        region.remaining * w * ratio,
+        h * ratio,
+        text.length * w,
+        0,
+        region.remaining * w,
+        h,
+      );
+    }
     ctx.fillStyle = theme?.foreground ?? '#fff';
     ctx.globalAlpha = 0.8;
     for (let i = 0; i < text.length; i++) ctx.fillText(text[i], i * w, baseline);
