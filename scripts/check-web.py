@@ -113,6 +113,18 @@ def check(root, env, gateway):
             raise AssertionError("Shutdown accepted")
         except ConnectionClosed:
             pass
+    if os.environ.get("CHECK_FIREFOX"):
+        from web_firefox import firefox
+        proxy = subprocess.Popen(["socat", "TCP-LISTEN:18765,bind=127.0.0.1,reuseaddr,fork",
+                                  "UNIX-CONNECT:" + endpoint])
+        try:
+            gateway.stdin.write("\n")
+            gateway.stdin.flush()
+            link = next(line.strip() for line in gateway.stdout if "#access=" in line)
+            firefox(link)
+        finally:
+            proxy.terminate()
+            proxy.wait(timeout=5)
     gateway.stdin.close()
     assert gateway.wait(timeout=5) == 0 and not Path(endpoint).exists()
     os.kill(pid, 0)

@@ -1684,3 +1684,12 @@ button:focus-visible {
   box-shadow: 0 2px 14px #0005;
   border-radius: 6px;
 }
+
+.web-connection {
+  align-self: center;
+  margin-inline: 8px;
+  font-size: 12px;
+}
+body:has(#web-status) .web-connection {
+  opacity: 0.55;
+}

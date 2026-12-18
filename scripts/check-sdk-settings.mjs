@@ -24,6 +24,7 @@ const boundary = moduleUrl(`
   export const stream = () => ({});
   export const themeAccess = {};
   export const sendPtyText = () => {};
+  export const browser = false;
   export const readText = () => {};
   export const writeText = () => {};
   export const open = () => {};

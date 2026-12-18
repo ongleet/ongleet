@@ -1,4 +1,4 @@
-import { invoke } from './backend';
+import { browser, invoke } from './backend';
 import { usePluginCatalog } from './plugins';
 import { t } from './i18n';
 import {
@@ -109,7 +109,12 @@ export function SessionMenu({
               </Button>
             </p>
           )}
-          {(sessionId === null ? [] : (['tabs', 'external'] as const)).map((group) => (
+          {(sessionId === null
+            ? []
+            : browser
+              ? (['tabs'] as const)
+              : (['tabs', 'external'] as const)
+          ).map((group) => (
             <div key={group}>
               <p className="muted">{group === 'tabs' ? t('New tab') : t('External actions')}</p>
               {actions

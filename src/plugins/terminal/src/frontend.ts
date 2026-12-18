@@ -242,6 +242,13 @@ export class TerminalFrontend {
     const paste = (event: ClipboardEvent) => {
       event.preventDefault();
       event.stopImmediatePropagation();
+      if (this.sdk.desktop.browser && event.clipboardData) {
+        if (this.id !== undefined && !this.replaying && !this.disposed) {
+          this.resetEcho();
+          term.paste(event.clipboardData.getData('text/plain'));
+        }
+        return;
+      }
       void this.paste().catch(this.error);
     };
     this.host.addEventListener('paste', paste, true);
@@ -249,7 +256,9 @@ export class TerminalFrontend {
       if (!term.getSelection()) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      void this.copy().catch(this.error);
+      if (this.sdk.desktop.browser && event.clipboardData)
+        event.clipboardData.setData('text/plain', terminalSelectionText(term));
+      else void this.copy().catch(this.error);
     };
     this.host.addEventListener('copy', copy, true);
     const middlePaste = (event: MouseEvent) => {

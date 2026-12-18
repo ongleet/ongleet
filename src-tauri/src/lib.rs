@@ -22,6 +22,9 @@ mod session;
 mod storage;
 pub mod system;
 mod terminal_session;
+#[cfg(feature = "web")]
+#[path = "system/linux/web.rs"]
+mod web;
 #[cfg(feature = "desktop")]
 mod window_state;
 mod wire;
@@ -85,7 +88,7 @@ pub fn serve(services: system::SystemServices) -> Result<(), String> {
     }
     #[cfg(feature = "web")]
     if !args.is_empty() {
-        return system::web::run(wire::endpoint(&services, &directory)?.address()?, args);
+        return web::run(wire::endpoint(&services, &directory)?.address()?, args);
     }
     if !args.is_empty() {
         return Err("Unknown server arguments. Use --help".into());

@@ -102,26 +102,31 @@ export function WindowTitleBar({
           >
             {t('Keyboard shortcuts')}
           </Button>
-          <Button
-            disabled={diagnostics.enabled === undefined}
-            aria-pressed={diagnostics.enabled === true}
-            title={t('Ctrl+Alt+D: toggle diagnostics')}
-            onClick={() => {
-              menu.current!.open = false;
-              void diagnostics.toggle();
-            }}
-          >
-            {diagnostics.enabled ? t('Disable diagnostics') : t('Enable diagnostics')}
-          </Button>
-          <Button
-            disabled={quitDisabled}
-            onClick={() => {
-              menu.current!.open = false;
-              quit();
-            }}
-          >
-            {t('Quit')}
-          </Button>
+          {isTauri() && (
+            <>
+              {' '}
+              <Button
+                disabled={diagnostics.enabled === undefined}
+                aria-pressed={diagnostics.enabled === true}
+                title={t('Ctrl+Alt+D: toggle diagnostics')}
+                onClick={() => {
+                  menu.current!.open = false;
+                  void diagnostics.toggle();
+                }}
+              >
+                {diagnostics.enabled ? t('Disable diagnostics') : t('Enable diagnostics')}
+              </Button>
+              <Button
+                disabled={quitDisabled}
+                onClick={() => {
+                  menu.current!.open = false;
+                  quit();
+                }}
+              >
+                {t('Quit')}
+              </Button>
+            </>
+          )}
         </div>
       </Disclosure>
       <div
@@ -132,39 +137,51 @@ export function WindowTitleBar({
           else void getCurrentWindow().startDragging().catch(report);
         }}
       />
-      <div className="window-controls">
+      {!isTauri() ? (
         <Button
-          aria-label={t('Minimize window')}
-          title={t('Minimize')}
-          disabled={!isTauri()}
-          onClick={() => void getCurrentWindow().minimize().catch(report)}
+          className="web-connection"
+          title={t('Enable browser notifications')}
+          onClick={() => {
+            if ('Notification' in window) void Notification.requestPermission().catch(report);
+          }}
         >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="M3 8h10" />
-          </svg>
+          SSH · Web
         </Button>
-        <Button
-          aria-label={maximized ? t('Restore window') : t('Maximize window')}
-          title={maximized ? t('Restore') : t('Maximize')}
-          disabled={!isTauri()}
-          onClick={() => void getCurrentWindow().toggleMaximize().catch(report)}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            {maximized ? <path d="M5 5V3h8v8h-2M3 5h8v8H3z" /> : <path d="M3 3h10v10H3z" />}
-          </svg>
-        </Button>
-        <Button
-          className="window-close"
-          aria-label={t('Close window')}
-          title={t('Quit')}
-          disabled={!isTauri() || quitDisabled}
-          onClick={quit}
-        >
-          <svg viewBox="0 0 16 16" aria-hidden="true">
-            <path d="m4 4 8 8m0-8-8 8" />
-          </svg>
-        </Button>
-      </div>
+      ) : (
+        <div className="window-controls">
+          <Button
+            aria-label={t('Minimize window')}
+            title={t('Minimize')}
+            disabled={!isTauri()}
+            onClick={() => void getCurrentWindow().minimize().catch(report)}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="M3 8h10" />
+            </svg>
+          </Button>
+          <Button
+            aria-label={maximized ? t('Restore window') : t('Maximize window')}
+            title={maximized ? t('Restore') : t('Maximize')}
+            disabled={!isTauri()}
+            onClick={() => void getCurrentWindow().toggleMaximize().catch(report)}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              {maximized ? <path d="M5 5V3h8v8h-2M3 5h8v8H3z" /> : <path d="M3 3h10v10H3z" />}
+            </svg>
+          </Button>
+          <Button
+            className="window-close"
+            aria-label={t('Close window')}
+            title={t('Quit')}
+            disabled={!isTauri() || quitDisabled}
+            onClick={quit}
+          >
+            <svg viewBox="0 0 16 16" aria-hidden="true">
+              <path d="m4 4 8 8m0-8-8 8" />
+            </svg>
+          </Button>
+        </div>
+      )}
     </header>
   );
 }

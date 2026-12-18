@@ -1,5 +1,6 @@
 // English source messages are stable catalog keys. Preserve spaces in fragments.
 export const fr: Record<string, string> = {
+  'Enable browser notifications': 'Activer les notifications du navigateur',
   'Rename…': 'Renommer…',
   'Rename tab': 'Renommer l’onglet',
   'This title is also used in the agent list.':

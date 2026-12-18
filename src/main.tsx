@@ -961,6 +961,7 @@ function App() {
     error,
     appearanceReady,
   });
+  const unread = useRef<number | undefined>(undefined);
   const refreshSequence = useRef(0);
   const refresh = useCallback(async () => {
     const sequence = ++refreshSequence.current;
@@ -970,6 +971,26 @@ function App() {
         reconcileCommentSessions(snapshot.sessions.map((session) => session.id));
       } catch (error) {
         report(`Could not clean up Diff comments: ${String(error)}`);
+      }
+      if (!isTauri()) {
+        const count = notificationCount(snapshot.sessions.flatMap((session) => session.tabs));
+        if (
+          document.hidden &&
+          unread.current !== undefined &&
+          count > unread.current &&
+          'Notification' in window &&
+          Notification.permission === 'granted'
+        ) {
+          try {
+            new Notification('Ongleet', {
+              body: t('{value0} unread notifications', { value0: String(count) }),
+              tag: 'ongleet',
+            });
+          } catch {
+            /* The badge remains available. */
+          }
+        }
+        unread.current = count;
       }
       setState(snapshot);
       const openIds = new Set(
@@ -1133,7 +1154,7 @@ function App() {
         setShortcutHelp(true);
         return;
       }
-      if (event.code === 'KeyD' && !event.repeat) {
+      if (isTauri() && event.code === 'KeyD' && !event.repeat) {
         event.preventDefault();
         event.stopImmediatePropagation();
         void diagnostics.toggle();
@@ -1169,7 +1190,7 @@ function App() {
         void mutate(command, { id });
       }
     }
-    if (event.key === 'F6' && !event.ctrlKey && !event.altKey && !event.metaKey) {
+    if (isTauri() && event.key === 'F6' && !event.ctrlKey && !event.altKey && !event.metaKey) {
       const panel = document.getElementById(
         `tab-panel-${state.sessions.find((item) => item.id === state.selectedId)?.selectedTabId}`,
       );
@@ -1431,4 +1452,12 @@ applyAppearance();
 appearance.subscribe(applyAppearance);
 const render = () => createRoot(document.getElementById('root')!).render(<App />);
 if (isTauri()) render();
-else void connectWeb(render);
+else {
+  window.addEventListener('beforeunload', (event) => {
+    if ([...fileEditors.values()].some((editor) => editor.dirty || editor.busy)) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+  });
+  void connectWeb(render);
+}

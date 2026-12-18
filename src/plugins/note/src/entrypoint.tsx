@@ -31,9 +31,17 @@ function Content({ tab, session, visible }: PluginContentProps) {
       ),
   );
   useEffect(() => {
+    const guard = (event: BeforeUnloadEvent) => {
+      if (note.dirty || note.saving) {
+        event.preventDefault();
+        event.returnValue = true;
+      }
+    };
+    if (sdk.desktop.browser) window.addEventListener('beforeunload', guard);
     models.add(note);
     void note.load().catch(() => {});
     return () => {
+      window.removeEventListener('beforeunload', guard);
       models.delete(note);
       void note.save().catch(() => {});
     };

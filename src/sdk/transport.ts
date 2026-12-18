@@ -2,7 +2,8 @@ import { open, invoke, listen, stream, type OutputStream } from '../backend';
 import { sendPtyText } from './pty-text';
 import { themeAccess } from '../appearance';
 // Private native boundary. Plugins import only the SDK public entrypoint.
-import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
+import { browser, readText, writeText } from '../backend';
+let primaryText = '';
 import {
   SdkError,
   type InteractionHandlers,
@@ -388,23 +389,48 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
       cancel: () => request<void>('cancel'),
     },
     desktop: {
+      browser,
       platform: () =>
-        native<{ commandShortcuts: boolean; primarySelection: 'system' | 'internal' }>(
-          'platform_capabilities',
-          {},
-        ),
+        browser
+          ? Promise.resolve({
+              commandShortcuts: /Mac/.test(navigator.platform),
+              primarySelection: 'internal' as const,
+            })
+          : native<{ commandShortcuts: boolean; primarySelection: 'system' | 'internal' }>(
+              'platform_capabilities',
+              {},
+            ),
       readText: () => desktop(readText),
       writeText: (text: string, selection: 'clipboard' | 'primary' = 'clipboard') =>
         selection === 'primary'
-          ? native<void>('write_primary_selection', { text })
+          ? browser
+            ? desktop(async () => {
+                primaryText = text;
+              })
+            : native<void>('write_primary_selection', { text })
           : desktop(() => writeText(text)),
       clipboard: (selection: 'clipboard' | 'primary' = 'clipboard') =>
-        native<{ kind: 'text'; text: string } | { kind: 'image' }>('terminal_clipboard', {
-          primary: selection === 'primary',
-        }),
+        browser
+          ? desktop(async () => ({
+              kind: 'text' as const,
+              text: selection === 'primary' ? primaryText : await readText(),
+            }))
+          : native<{ kind: 'text'; text: string } | { kind: 'image' }>('terminal_clipboard', {
+              primary: selection === 'primary',
+            }),
       selectPath: (directory = false) => desktop(() => open({ directory, multiple: false })),
-      openUrl: (uri: string) => native<void>('open_terminal_link', { uri }),
-      openFile: (path: string) => request<void>('openFile', { path }),
+      openUrl: (uri: string) =>
+        browser
+          ? desktop(async () => {
+              if (!['http:', 'https:'].includes(new URL(uri).protocol))
+                throw new Error('Unsupported link');
+              window.open(uri, '_blank', 'noopener,noreferrer');
+            })
+          : native<void>('open_terminal_link', { uri }),
+      openFile: (path: string) =>
+        browser
+          ? Promise.reject(new SdkError('unavailable', 'Desktop required'))
+          : request<void>('openFile', { path }),
     },
     pty: {
       connect: async (

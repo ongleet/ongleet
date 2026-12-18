@@ -33,3 +33,10 @@ const desktop: Backend = {
   stream: <T>() => new Channel<T>(),
 };
 export const { invoke, listen, stream } = isTauri() ? desktop : web;
+
+import * as clipboard from '@tauri-apps/plugin-clipboard-manager';
+export const browser = !isTauri();
+export const readText = browser ? () => navigator.clipboard.readText() : clipboard.readText;
+export const writeText = browser
+  ? (text: string) => navigator.clipboard.writeText(text)
+  : clipboard.writeText;

@@ -92,7 +92,7 @@ impl Drop for Cleanup {
 }
 pub(crate) fn run(endpoint: &str, args: Vec<OsString>) -> Result<(), String> {
     let socket = if endpoint
-        == super::paths::socket_path(
+        == crate::system::socket_path(
             &PathBuf::from(std::env::var_os("HOME").ok_or("Missing HOME")?)
                 .join(".local/share/ongleet/.desktop-ipc"),
         )?

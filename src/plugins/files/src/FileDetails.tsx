@@ -80,7 +80,7 @@ export function FileDetails({
         </p>
       )}
       <div className="file-details-actions">
-        <Button disabled={busy} onClick={() => void openExternally()}>
+        <Button disabled={busy || sdk.desktop.browser} onClick={() => void openExternally()}>
           {busy ? t('Opening…') : t('Open in default application')}
         </Button>
         <Button
