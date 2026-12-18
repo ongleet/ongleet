@@ -46,6 +46,33 @@ pub fn list(
     show_hidden: bool,
     query: &str,
 ) -> Result<Listing, String> {
+    list_filtered(folder, offset, order, show_hidden, query, false)
+}
+
+pub fn picker(
+    folder: &str,
+    offset: usize,
+    show_hidden: bool,
+    directories_only: bool,
+) -> Result<Listing, String> {
+    list_filtered(
+        folder,
+        offset,
+        SortOrder::NameAscending,
+        show_hidden,
+        "",
+        directories_only,
+    )
+}
+
+fn list_filtered(
+    folder: &str,
+    offset: usize,
+    order: SortOrder,
+    show_hidden: bool,
+    query: &str,
+    directories_only: bool,
+) -> Result<Listing, String> {
     if query.len() > 8192 {
         return Err("Search exceeds 8192-byte limit".into());
     }
@@ -94,6 +121,9 @@ pub fn list(
                 .and_then(|metadata| metadata.modified().ok()),
             size: metadata.as_ref().map(|metadata| metadata.len()),
         });
+    }
+    if directories_only {
+        entries.retain(|entry| entry.directory);
     }
     if !show_hidden {
         entries.retain(|entry| !entry.name.starts_with('.'));
@@ -150,6 +180,28 @@ pub fn list(
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+    #[test]
+    fn picker_filters_before_pagination() {
+        let root = std::env::temp_dir().join(format!("ongleet-picker-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let path = root.to_str().unwrap();
+        std::fs::create_dir(root.join(".hidden")).unwrap();
+        std::fs::create_dir(root.join("folder")).unwrap();
+        symlink(root.join("folder"), root.join("link")).unwrap();
+        for n in 0..201 {
+            std::fs::write(root.join(n.to_string()), "").unwrap();
+        }
+        let folders = picker(path, 0, false, true).unwrap();
+        assert_eq!(folders.entries.len(), 2);
+        assert!(folders.entries.iter().all(|e| e.directory));
+        assert!(folders.next_offset.is_none());
+        assert_eq!(picker(path, 0, true, true).unwrap().entries.len(), 3);
+        let files = picker(path, 0, false, false).unwrap();
+        assert_eq!(files.next_offset, Some(200));
+        assert_eq!(picker(path, 200, false, false).unwrap().entries.len(), 3);
+        assert!(picker("relative", 0, true, false).is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn search_matches_names_case_insensitively_before_pagination() {
         let root = std::env::temp_dir().join(format!("plugin-files-search-{}", std::process::id()));

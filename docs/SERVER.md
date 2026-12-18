@@ -85,9 +85,10 @@ from the server's installed plugin catalog. SSH authenticates the remote host
 and account. Ongleet checks the local OS peer at each end of the tunnel.
 The protocol has no network listener or independent remote authentication.
 
-Enter paths on the server when creating projects and sessions. The local
-file picker and local opening of server files are unavailable through a
-forwarded socket. The editor, terminals, Git, plugin services, configuration
+Through a forwarded socket, project, session and plugin pickers browse the
+server filesystem. Enter an absolute path or navigate from the server home
+folder. Selecting a file returns its server path without downloading it.
+Opening server files in local applications remains unavailable. The editor, terminals, Git, plugin services, configuration
 and secrets use the server's environment. Clipboard and window geometry stay
 on the desktop.
 

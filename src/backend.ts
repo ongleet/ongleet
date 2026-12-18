@@ -2,11 +2,16 @@ import { Channel, invoke as nativeInvoke } from '@tauri-apps/api/core';
 import { listen as nativeListen } from '@tauri-apps/api/event';
 
 import { open as openDialog } from '@tauri-apps/plugin-dialog';
-import { t } from './i18n';
 
-export async function open(options: { directory: boolean; multiple: false; title?: string }) {
+export async function open(options: {
+  directory: boolean;
+  multiple: false;
+  title?: string;
+  defaultPath?: string;
+}) {
   if (await nativeInvoke<boolean>('forwarded_server')) {
-    throw new Error(t('The file picker only sees local files. Enter a path on the server.'));
+    const { openServerPicker } = await import('./ServerPicker');
+    return openServerPicker(options.directory, options.defaultPath);
   }
   return openDialog(options);
 }

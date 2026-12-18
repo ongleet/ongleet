@@ -136,6 +136,7 @@ function SessionEditor({
       const path = await open({
         directory: true,
         multiple: false,
+        defaultPath: directory,
         title: 'Choose session directory',
       });
       if (typeof path === 'string') setDirectory(path);

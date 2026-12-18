@@ -613,6 +613,12 @@ pub async fn dispatch(
         }
         "shutdown" => result(shutdown(&app.registry, arg(&args, "confirmed")?).await),
         "application_status" => result(application_status(app.clone(), &app.registry)),
+        "picker_list" => result(core::fs::picker(
+            &arg::<String>(&args, "folder")?,
+            arg(&args, "offset")?,
+            arg(&args, "showHidden")?,
+            arg(&args, "directoriesOnly")?,
+        )),
         "defaults" => result(defaults(&app.services)),
         "sdk_attach" => result(
             core::commands::sdk_attach(&app.registry, arg(&args, "id")?, arg(&args, "attachment")?)

@@ -354,7 +354,12 @@ export function ProjectEditor({
             disabled={busy}
             onClick={() => {
               setBusy(true);
-              void open({ directory: true, multiple: false, title: 'Choose project root' })
+              void open({
+                directory: true,
+                multiple: false,
+                defaultPath: directory,
+                title: 'Choose project root',
+              })
                 .then((path) => {
                   if (typeof path === 'string') setDirectory(path);
                 })

@@ -1611,3 +1611,38 @@ button:focus-visible {
   gap: 6px;
   min-width: 0;
 }
+
+.server-picker {
+  width: min(660px, calc(100vw - 40px));
+}
+.server-picker form {
+  grid-template-columns: minmax(0, 1fr);
+}
+.server-picker-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.server-picker-row > input {
+  flex: 1;
+  min-width: 0;
+}
+.server-picker-list {
+  height: min(40vh, 360px);
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 6px;
+  overflow-wrap: anywhere;
+}
+.server-picker-list button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  border-color: transparent;
+  white-space: pre-wrap;
+}
+.server-picker .dialog-actions {
+  flex-wrap: wrap;
+}
