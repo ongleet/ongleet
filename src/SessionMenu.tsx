@@ -1,3 +1,4 @@
+import { invoke } from './backend';
 import { usePluginCatalog } from './plugins';
 import { t } from './i18n';
 import {
@@ -9,7 +10,6 @@ import {
   Select,
 } from './components/Controls';
 import { useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { actionEditor, plugins, PluginIcon } from './plugins';
 
 type Action = { id: string; name: string; kind: string; configVersion: number };

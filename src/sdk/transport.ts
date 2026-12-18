@@ -1,8 +1,7 @@
+import { invoke, listen, stream, type OutputStream } from '../backend';
 import { sendPtyText } from './pty-text';
 import { themeAccess } from '../appearance';
 // Private native boundary. Plugins import only the SDK public entrypoint.
-import { listen, type UnlistenFn } from '@tauri-apps/api/event';
-import { Channel, invoke } from '@tauri-apps/api/core';
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
@@ -54,8 +53,8 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
   async function interaction<T>(target: number, operation: string, args: unknown = {}): Promise<T> {
     return native<T>('sdk_interaction', { id, attachment, target, operation, args });
   }
-  const subscriptions = new Set<UnlistenFn>();
-  const channels = new Set<Channel<PtyOutput>>();
+  const subscriptions = new Set<() => void>();
+  const channels = new Set<OutputStream<PtyOutput>>();
   async function request<T>(operation: string, fields: Record<string, unknown> = {}): Promise<T> {
     await ready;
     if (disposed) throw new SdkError('unavailable', 'Plugin attachment disposed');
@@ -139,7 +138,7 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
       registerInteractions: (handlers: InteractionHandlers) => {
         if (interactionCleanup) throw new SdkError('busy', 'Interactions already registered');
         let active = true;
-        let unlisten: UnlistenFn | undefined;
+        let unlisten: (() => void) | undefined;
         const cleanup = () => {
           if (!active) return;
           active = false;
@@ -415,7 +414,7 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
       ) => {
         for (const channel of channels) channel.onmessage = () => {};
         channels.clear();
-        const output = new Channel<PtyOutput>();
+        const output = stream<PtyOutput>();
         channels.add(output);
         output.onmessage = (event) => {
           if (!disposed) receive(event);

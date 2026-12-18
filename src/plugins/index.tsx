@@ -1,8 +1,8 @@
+import { invoke, listen } from '../backend';
 import { agentQueues, attachAgentQueues } from '../components/agent-queue-service';
 import { t } from '../i18n';
 import { Button, Dialog, Select, TabPanel } from '../components/Controls';
-import { listen } from '@tauri-apps/api/event';
-import { invoke, convertFileSrc } from '@tauri-apps/api/core';
+import { convertFileSrc } from '@tauri-apps/api/core';
 import * as React from 'react';
 import * as publicSdk from '../sdk';
 import {

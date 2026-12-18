@@ -1,3 +1,4 @@
+import { invoke } from './backend';
 import { usePluginCatalog } from './plugins';
 import { AppearanceSettings } from './AppearanceSettings';
 import {
@@ -18,7 +19,6 @@ import {
   Textarea,
 } from './components/Controls';
 import { useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 import { open } from '@tauri-apps/plugin-dialog';
 import type { Project } from './main';
 import { plugins, actionEditor } from './plugins';

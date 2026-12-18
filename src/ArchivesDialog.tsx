@@ -1,7 +1,7 @@
+import { invoke } from './backend';
 import { t, getLocale } from './i18n';
 import { Button, Dialog } from './components/Controls';
 import { useEffect, useRef, useState } from 'react';
-import { invoke } from '@tauri-apps/api/core';
 
 type Archive = {
   id: number;

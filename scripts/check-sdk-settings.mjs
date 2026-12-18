@@ -21,7 +21,7 @@ const boundary = moduleUrl(`
     globalThis.sdkSettingsCheck.calls.push({ command, args });
     return globalThis.sdkSettingsCheck.respond?.(command, args) ?? null;
   }
-  export class Channel {}
+  export const stream = () => ({});
   export const themeAccess = {};
   export const sendPtyText = () => {};
   export const readText = () => {};
