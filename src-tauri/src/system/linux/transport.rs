@@ -31,6 +31,9 @@ fn verify_peer(stream: &UnixStream) -> Result<(), String> {
 }
 
 impl ControlConnection for UnixStream {
+    fn writer(&self) -> io::Result<Box<dyn ControlConnection>> {
+        Ok(Box::new(self.try_clone()?))
+    }
     fn verify_owner(&self) -> Result<(), String> {
         verify_peer(self)
     }

@@ -18,6 +18,7 @@ mod session;
 mod storage;
 mod terminal_session;
 mod window_state;
+mod wire;
 mod workspace;
 use session::{SessionRegistry, Snapshot, TabConfig};
 use std::sync::{

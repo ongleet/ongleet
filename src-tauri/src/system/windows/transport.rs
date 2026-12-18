@@ -160,6 +160,9 @@ impl Write for Connection {
     }
 }
 impl ControlConnection for Connection {
+    fn writer(&self) -> io::Result<Box<dyn ControlConnection>> {
+        Ok(Box::new(Self::new(self.io.handle.clone(), self.server)?))
+    }
     fn verify_owner(&self) -> Result<(), String> {
         let mut pid = 0;
         check(unsafe {
