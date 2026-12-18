@@ -19,9 +19,15 @@ Linux checks passed for exclusive ownership, second-instance activation,
 client detach, same-PID PTY recovery, CLI shutdown and failed connections
 without fallback. The SSH fixture uses ephemeral keys, an unprivileged
 OpenSSH server on standard input and output, and a forced socat relay.
-It requires OpenSSH, socat, Xvfb and WebKitWebDriver. The test server
-denied direct stream-local forwarding. Native OpenSSH `-L` forwarding and
-a physical two-machine deployment remain unverified.
+It requires OpenSSH, socat, Xvfb and WebKitWebDriver. The unprivileged
+fixture denied direct stream-local forwarding.
+
+A separate two-machine test on 2026-12-18 passed with native OpenSSH `-L`
+Unix socket forwarding from Linux to a remote Ubuntu host. Tauri opened a
+remote shell and recovered its PID after disconnect and reattachment. After
+closing the test session and tunnel, a fresh SSH connection confirmed the
+same systemd user service PID, zero restarts and no remaining test data in
+sessions or archives. Reboot recovery was not tested.
 
 ## Local server checks (2026-12-18)
 
