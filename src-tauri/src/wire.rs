@@ -18,9 +18,10 @@ pub fn endpoint(
 
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Frame {
-    Hello(u32),
+    Hello(u32, u32),
     Accepted(u32),
     Busy,
+    Retry,
     Call(u64, String, Value),
     Reply(u64, Result<Value, Value>),
     Event(String, Value),
@@ -58,10 +59,10 @@ mod tests {
     use super::*;
     #[test]
     fn framing() {
-        let mut bytes = encode(&Frame::Hello(VERSION)).unwrap();
+        let mut bytes = encode(&Frame::Hello(VERSION, 42)).unwrap();
         send(&mut bytes, &Frame::Show).unwrap();
         let mut input = &bytes[..];
-        assert!(matches!(read(&mut input), Ok(Frame::Hello(VERSION))));
+        assert!(matches!(read(&mut input), Ok(Frame::Hello(VERSION, 42))));
         assert!(matches!(read(&mut input), Ok(Frame::Show)));
         assert!(read(&mut input).is_err());
         for size in [0, LIMIT as u32 + 1, u32::MAX] {

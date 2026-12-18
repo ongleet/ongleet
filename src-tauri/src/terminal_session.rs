@@ -320,7 +320,9 @@ impl TerminalSession {
                         }
                         let record = Record::Data(bytes[..n].to_vec());
                         state.record(record.clone());
-                        state.pending.push_back(record);
+                        if state.output.is_some() {
+                            state.pending.push_back(record);
+                        }
                         state.dispatch();
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
@@ -464,6 +466,15 @@ impl TerminalSession {
             flow,
             closed: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
+    }
+
+    pub fn disconnect(&self) {
+        let (lock, changed) = &*self.flow;
+        let mut flow = lock.lock().unwrap();
+        flow.output = None;
+        flow.pending.clear();
+        flow.acked = flow.sent;
+        changed.notify_all();
     }
 
     pub fn attach(&self, output: Channel<Output>) -> Result<Attachment, String> {

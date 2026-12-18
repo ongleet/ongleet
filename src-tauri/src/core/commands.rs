@@ -1,7 +1,6 @@
 //! Native adapters for the repository-local SDK.
 use crate::{session::Namespace, AppRegistry};
 use serde::{Deserialize, Serialize};
-use tauri::{Emitter, Manager, State};
 
 #[derive(Serialize)]
 pub struct SdkError {
@@ -166,31 +165,21 @@ pub enum Scope {
     Tab,
 }
 
-#[tauri::command]
-pub async fn sdk_attach(
-    state: State<'_, AppRegistry>,
-    id: u64,
-    attachment: String,
-) -> Result<(), SdkError> {
+pub async fn sdk_attach(state: &AppRegistry, id: u64, attachment: String) -> Result<(), SdkError> {
     if attachment.is_empty() || attachment.len() > 128 {
         return Err("Invalid attachment".to_string().into());
     }
     let shared = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         crate::application::lifecycle::attach(&shared, id, attachment)
     })
     .await
     .map_err(|e| SdkError::from(e.to_string()))?
     .map_err(SdkError::from)
 }
-#[tauri::command]
-pub async fn sdk_detach(
-    state: State<'_, AppRegistry>,
-    id: u64,
-    attachment: String,
-) -> Result<(), SdkError> {
+pub async fn sdk_detach(state: &AppRegistry, id: u64, attachment: String) -> Result<(), SdkError> {
     let shared = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         crate::application::lifecycle::detach(&shared, id, &attachment)
     })
     .await
@@ -198,10 +187,9 @@ pub async fn sdk_detach(
     .map_err(SdkError::from)
 }
 
-#[tauri::command]
 pub async fn sdk_request(
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
+    app: crate::server::Host,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     request: Request,
@@ -237,7 +225,7 @@ pub async fn sdk_request(
     };
     let _diagnostic =
         crate::diagnostics::enabled().then(|| crate::diagnostics::Operation::start(operation, id));
-    let system = app.state::<crate::system::SystemServices>().inner().clone();
+    let system = app.services.clone();
     let registry = state.0.clone();
     let (session_id, plugin) = {
         let guard = registry.lock().map_err(|e| SdkError::from(e.to_string()))?;
@@ -339,10 +327,7 @@ pub async fn sdk_request(
                 .into());
         }
         let uri = system.desktop.file_uri(std::path::Path::new(&path));
-        return super::desktop::open_terminal_link(app.clone(), uri)
-            .await
-            .map(|_| serde_json::Value::Null)
-            .map_err(SdkError::from);
+        return Ok(serde_json::Value::String(uri));
     }
     let settings_changed = matches!(
         &request,
@@ -376,7 +361,7 @@ pub async fn sdk_request(
     };
     let watch_app = app.clone();
     let (result, changed) =
-        tauri::async_runtime::spawn_blocking(move || -> Result<(serde_json::Value, bool), String> {
+        tokio::task::spawn_blocking(move || -> Result<(serde_json::Value, bool), String> {
             if job.is_some() {
                 let job = job.unwrap();
                 let result = match request {
@@ -692,26 +677,24 @@ pub enum PtyRequest {
         runtime_id: u64,
     },
 }
-#[tauri::command]
 pub async fn sdk_pty(
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
+    app: crate::server::Host,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     request: PtyRequest,
 ) -> Result<serde_json::Value, SdkError> {
     pty_operation(app, state, id, attachment, request, None).await
 }
-#[tauri::command]
 pub async fn sdk_pty_connect(
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
+    app: crate::server::Host,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     cols: u16,
     rows: u16,
     start_if_stopped: bool,
-    output: tauri::ipc::Channel<crate::terminal_session::Output>,
+    output: crate::terminal_session::Channel<crate::terminal_session::Output>,
 ) -> Result<serde_json::Value, SdkError> {
     pty_operation(
         app,
@@ -723,22 +706,20 @@ pub async fn sdk_pty_connect(
             rows,
             start_if_stopped,
         },
-        Some(crate::terminal_session::Channel::new(move |event| {
-            output.send(event).map_err(|e| e.to_string())
-        })),
+        Some(output),
     )
     .await
 }
 async fn pty_operation(
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
+    app: crate::server::Host,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     request: PtyRequest,
     output: Option<crate::terminal_session::Channel<crate::terminal_session::Output>>,
 ) -> Result<serde_json::Value, SdkError> {
     let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {
+    tokio::task::spawn_blocking(move || -> Result<serde_json::Value, String> {
         if let PtyRequest::Close { runtime_id } = &request {
             crate::application::lifecycle::stop_terminal(&registry, id, *runtime_id, &attachment)?;
             let _ = app.emit(

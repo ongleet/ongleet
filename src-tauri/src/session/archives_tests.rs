@@ -296,7 +296,8 @@ fn restores_legacy_codex_archive_with_new_wrapper_and_original_association() {
     let archive = registry.workspace.archives[0].id;
     drop(registry);
     let db = rusqlite::Connection::open(fixture.0.join("workspaces.sqlite3")).unwrap();
-    db.execute_batch("PRAGMA user_version=7;").unwrap();
+    db.execute_batch("ALTER TABLE sessions DROP COLUMN description; PRAGMA user_version=7;")
+        .unwrap();
     drop(db);
     let mut registry = fixture.open();
     registry.restore_archive(archive).unwrap();

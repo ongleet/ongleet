@@ -220,15 +220,15 @@ impl ControlListener for Listener {
             if unsafe { GetLastError() } != ERROR_IO_PENDING {
                 return Err(io::Error::last_os_error());
             }
-            unsafe {
-                complete(
-                    handle.0,
-                    &mut operation,
-                    started,
-                    &cancel,
-                    windows_sys::Win32::System::Threading::INFINITE,
-                )
-            }?;
+            unsafe { complete(handle.0, &mut operation, started, &cancel, 100) }.map_err(|e| {
+                if e.kind() == io::ErrorKind::TimedOut {
+                    // Retain the private pipe name between timed accepts.
+                    *next = Some(handle.clone());
+                    io::Error::from(io::ErrorKind::WouldBlock)
+                } else {
+                    e
+                }
+            })?;
         }
         *next = Some(server(&self.name, false)?);
         let connection = Connection::new(handle, true)?;

@@ -1,0 +1,244 @@
+//! Desktop bridge. Only this process owns the WebView and its channels.
+use super::*;
+use serde_json::Value;
+use std::{
+    collections::HashMap,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use tauri::ipc::Channel;
+use wire::{Frame, Stream, VERSION};
+
+pub fn connect(
+    system: &system::SystemServices,
+    directory: &std::path::Path,
+) -> Result<Option<Stream>, String> {
+    let endpoint = wire::endpoint(system, directory)?;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    let mut child = None;
+    loop {
+        if let Ok(mut stream) = system.transport.connect(&endpoint) {
+            stream.verify_owner()?;
+            stream
+                .read_timeout(Duration::from_secs(5))
+                .map_err(|e| e.to_string())?;
+            stream
+                .write_timeout(Duration::from_secs(5))
+                .map_err(|e| e.to_string())?;
+            wire::send(&mut stream, &Frame::Hello(VERSION, std::process::id()))?;
+            return match wire::read(&mut stream)? {
+                Frame::Accepted(VERSION) => {
+                    stream
+                        .read_timeout(Duration::from_secs(86400 * 30))
+                        .map_err(|e| e.to_string())?;
+                    Ok(Some(stream))
+                }
+                Frame::Retry if Instant::now() < deadline => {
+                    thread::sleep(Duration::from_millis(50));
+                    continue;
+                }
+                Frame::Busy => Ok(None),
+                _ => Err("Incompatible Ongleet server".into()),
+            };
+        }
+        if child.is_none() {
+            child = Some(
+                system
+                    .processes
+                    .spawn(
+                        system::ProcessLaunch {
+                            executable: system.paths.application_executable()?,
+                            args: vec!["--server".into()],
+                            ..Default::default()
+                        },
+                        system::ProcessMode::TerminalApplication,
+                    )?
+                    .child,
+            );
+        }
+        if Instant::now() >= deadline {
+            return Err("Ongleet server failed to start".into());
+        }
+        thread::sleep(Duration::from_millis(40));
+    }
+}
+
+type Reply = Result<Value, Value>;
+#[derive(Default)]
+struct Routes {
+    pending: HashMap<u64, mpsc::Sender<Reply>>,
+    outputs: HashMap<u64, (u64, String, Channel<Value>)>,
+    failed: bool,
+}
+#[derive(Clone)]
+pub struct Client {
+    routes: Arc<Mutex<Routes>>,
+    writer: Arc<Mutex<(u64, Stream)>>,
+}
+impl Client {
+    pub fn start(mut stream: Stream, app: tauri::AppHandle) -> Result<Self, String> {
+        let routes = Arc::new(Mutex::new(Routes::default()));
+        let client = Self {
+            routes: routes.clone(),
+            writer: Arc::new(Mutex::new((0, stream.writer().map_err(|e| e.to_string())?))),
+        };
+        thread::spawn(move || {
+            while let Ok(frame) = wire::read(&mut stream) {
+                match frame {
+                    Frame::Reply(id, response) => {
+                        if let Some(tx) = routes.lock().unwrap().pending.remove(&id) {
+                            let _ = tx.send(response);
+                        }
+                    }
+                    Frame::Output(seq, data) => {
+                        let output = routes
+                            .lock()
+                            .unwrap()
+                            .outputs
+                            .get(&seq)
+                            .map(|(_, _, o)| o.clone());
+                        if let Some(output) = output {
+                            let _ = output.send(data);
+                        }
+                    }
+                    Frame::Event(name, value) => {
+                        let _ = app.emit(&name, value);
+                    }
+                    Frame::Show => {
+                        let handle = app.clone();
+                        let _ = app.run_on_main_thread(move || {
+                            if let Some(window) = handle.get_webview_window("main") {
+                                let _ = window_state::activate(&window);
+                            }
+                        });
+                    }
+                    Frame::Exit => {
+                        *routes.lock().unwrap() = Routes {
+                            failed: true,
+                            ..Default::default()
+                        };
+                        exit(&app, 0);
+                        return;
+                    }
+                    _ => break,
+                }
+            }
+            *routes.lock().unwrap() = Routes {
+                failed: true,
+                ..Default::default()
+            };
+            use tauri_plugin_dialog::DialogExt;
+            app.dialog()
+                .message("Ongleet server disconnected. Reopen Ongleet to recover saved sessions.")
+                .show(move |_| exit(&app, 1));
+        });
+        Ok(client)
+    }
+    fn call(&self, name: String, args: Value, output: Option<Channel<Value>>) -> Reply {
+        let (tx, rx) = mpsc::channel();
+        let mut writer = self.writer.lock().unwrap();
+        writer.0 += 1;
+        let seq = writer.0;
+        {
+            let mut routes = self.routes.lock().unwrap();
+            if routes.failed {
+                return Err("Ongleet server disconnected".into());
+            }
+            if routes.pending.len() >= 64 {
+                return Err("Too many pending desktop requests".into());
+            }
+            if name == "sdk_detach" || name == "sdk_pty_connect" {
+                routes.outputs.retain(|_, (id, attachment, _)| {
+                    args["id"] != *id || (name == "sdk_detach" && args["attachment"] != *attachment)
+                });
+            }
+            if let Some(output) = output {
+                routes.outputs.insert(
+                    seq,
+                    (
+                        args["id"].as_u64().ok_or("Missing terminal id")?,
+                        args["attachment"]
+                            .as_str()
+                            .ok_or("Missing attachment")?
+                            .into(),
+                        output,
+                    ),
+                );
+            }
+            routes.pending.insert(seq, tx);
+        }
+        if let Err(e) = wire::send(&mut writer.1, &Frame::Call(seq, name, args)) {
+            let mut routes = self.routes.lock().unwrap();
+            routes.pending.remove(&seq);
+            routes.outputs.remove(&seq);
+            return Err(e.into());
+        }
+        drop(writer);
+        rx.recv()
+            .unwrap_or_else(|_| Err("Server disconnected".into()))
+    }
+    pub fn asset(&self, path: &str) -> Result<(Vec<u8>, String), String> {
+        let value = self
+            .call("asset".into(), serde_json::json!({"path":path}), None)
+            .map_err(|e| e.to_string())?;
+        serde_json::from_value(value).map_err(|e| e.to_string())
+    }
+    pub fn reload(&self) {
+        self.routes.lock().unwrap().outputs.clear();
+        let _ = self.call("reload".into(), Value::Null, None);
+    }
+}
+fn exit(app: &tauri::AppHandle, code: i32) {
+    app.state::<Lifecycle>()
+        .quitting
+        .store(true, Ordering::Release);
+    app.exit(code);
+}
+
+pub fn backend(invoke: tauri::ipc::Invoke) -> bool {
+    let webview = invoke.message.webview();
+    let name = invoke.message.command().to_owned();
+    let tauri::ipc::InvokeBody::Json(args) = invoke.message.payload() else {
+        return false;
+    };
+    let mut args = args.clone();
+    let output = if name == "sdk_pty_connect" {
+        let Ok(id) =
+            serde_json::from_value::<tauri::ipc::JavaScriptChannelId>(args["output"].take())
+        else {
+            return false;
+        };
+        Some(id.channel_on(webview.clone()))
+    } else {
+        None
+    };
+    let app = webview.app_handle().clone();
+    let client = app.state::<Client>().inner().clone();
+    tauri::async_runtime::spawn(async move {
+        invoke.resolver.respond(
+            forward(app, client, name, args, output)
+                .await
+                .map_err(Into::into),
+        );
+    });
+    true
+}
+async fn forward(
+    app: tauri::AppHandle,
+    client: Client,
+    name: String,
+    args: Value,
+    output: Option<Channel<Value>>,
+) -> Reply {
+    let open = name == "sdk_request" && args["request"]["operation"] == "openFile";
+    let value = tauri::async_runtime::spawn_blocking(move || client.call(name, args, output))
+        .await
+        .map_err(|e| e.to_string())??;
+    if open {
+        desktop_input::open_terminal_link(app, value.as_str().ok_or("Invalid link")?.into())
+            .await?;
+        return Ok(Value::Null);
+    }
+    Ok(value)
+}

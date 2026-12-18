@@ -2,10 +2,8 @@ use crate::{
     control::protocol::{Command, RpcError},
     session::{Session, SessionRegistry, Snapshot},
     terminal_session::Status,
-    AppRegistry, Lifecycle,
 };
 use serde_json::{json, Value};
-use tauri::{Emitter, Manager};
 
 pub enum Effect {
     None,
@@ -80,7 +78,7 @@ fn terminal_watch(
 
 #[allow(clippy::too_many_arguments)]
 fn wait(
-    app: &tauri::AppHandle,
+    app: &crate::server::Host,
     shared: &std::sync::Arc<std::sync::Mutex<SessionRegistry>>,
     id: u64,
     until: Vec<String>,
@@ -92,6 +90,12 @@ fn wait(
 ) -> Result<Value, RpcError> {
     use crate::control_wait as waits;
     let invalid = |message: &str| RpcError::new("invalid_argument", message);
+    if output.is_some() && !app.connected() {
+        return Err(RpcError::new(
+            "unavailable",
+            "Terminal screen requires the desktop client",
+        ));
+    }
     let targets = waits::parse_targets(&until)?;
     let pattern = output.as_deref().map(waits::compile).transpose()?;
     if targets.is_empty() && pattern.is_none() {
@@ -145,14 +149,22 @@ fn wait(
 }
 
 pub fn handle(
-    app: &tauri::AppHandle,
+    app: &crate::server::Host,
     command: Command,
 ) -> Result<(Option<Value>, Effect), RpcError> {
+    if !app.connected()
+        && matches!(
+            command,
+            Command::Show | Command::TabInteraction { .. } | Command::TabKeys { .. }
+        )
+    {
+        return Err(RpcError::new("unavailable", "Desktop client disconnected"));
+    }
     if matches!(command, Command::Show) {
         return Ok((None, Effect::Show));
     }
     // Socket workers must not wait on GTK: application exit joins this worker.
-    let lifecycle = app.state::<Lifecycle>();
+    let lifecycle = &app.lifecycle;
     if lifecycle
         .quitting
         .load(std::sync::atomic::Ordering::Acquire)
@@ -160,7 +172,7 @@ pub fn handle(
         return Err(RpcError::new("unavailable", "Application is shutting down"));
     }
     let visible = lifecycle.visible.load(std::sync::atomic::Ordering::Acquire);
-    let shared = &app.state::<AppRegistry>().0;
+    let shared = &app.registry.0;
     if let Command::TabInteraction {
         id,
         operation,
@@ -343,7 +355,7 @@ pub fn handle(
                     running += 1;
                 }
             }
-            json!({"pid":std::process::id(),"visible":visible,"projects":snapshot.projects.len(),"sessions":snapshot.sessions.len(),"runningTerminals":running})
+            json!({"pid":app.peer().map_or_else(|_|std::process::id(),|p|p.pid),"visible":visible && app.connected(),"projects":snapshot.projects.len(),"sessions":snapshot.sessions.len(),"runningTerminals":running})
         }
         Command::Quit { .. }
         | Command::SessionClose { .. }
@@ -468,11 +480,7 @@ pub fn handle(
             if !snapshot.projects.iter().any(|g| g.id == project_id) {
                 return Err(RpcError::new("not_found", "Project ID is unavailable"));
             }
-            let directory_config = app
-                .state::<crate::system::SystemServices>()
-                .paths
-                .config_directory()
-                .map_err(failed)?;
+            let directory_config = app.services.paths.config_directory().map_err(failed)?;
             let next = registry
                 .create_from_first_action(
                     Some(project_id),
@@ -609,14 +617,10 @@ pub fn handle(
         Command::TabTypes => crate::plugins::catalog::with_manifests(registry.plugins.manifests()),
         Command::TabActions { session_id } => {
             let session = session(&snapshot, session_id)?;
-            let directory = app
-                .state::<crate::system::SystemServices>()
-                .paths
-                .config_directory()
-                .map_err(failed)?;
+            let directory = app.services.paths.config_directory().map_err(failed)?;
             let actions: Vec<_> = crate::actions::load_project_with_catalog(
                 &registry.plugins,
-                &app.state::<crate::system::SystemServices>(),
+                &app.services,
                 &directory,
                 session.project_id,
             )
@@ -654,14 +658,10 @@ pub fn handle(
             config,
         } => {
             let session = session(&snapshot, session_id)?;
-            let directory = app
-                .state::<crate::system::SystemServices>()
-                .paths
-                .config_directory()
-                .map_err(failed)?;
+            let directory = app.services.paths.config_directory().map_err(failed)?;
             let action = crate::actions::load_project_with_catalog(
                 &registry.plugins,
-                &app.state::<crate::system::SystemServices>(),
+                &app.services,
                 &directory,
                 session.project_id,
             )
@@ -786,31 +786,19 @@ pub fn handle(
             let project = registry
                 .project(id)
                 .map_err(|_| RpcError::new("not_found", "Project ID is unavailable"))?;
-            let directory = app
-                .state::<crate::system::SystemServices>()
-                .paths
-                .config_directory()
+            let directory = app.services.paths.config_directory().map_err(failed)?;
+            let yaml = crate::actions::read_project_yaml_with(&app.services, &directory, id)
                 .map_err(failed)?;
-            let yaml = crate::actions::read_project_yaml_with(
-                &app.state::<crate::system::SystemServices>(),
-                &directory,
-                id,
-            )
-            .map_err(failed)?;
             json!({"project": project, "yaml": yaml})
         }
         Command::ProjectConfigure { id, yaml } => {
             registry
                 .project(id)
                 .map_err(|_| RpcError::new("not_found", "Project ID is unavailable"))?;
-            let directory = app
-                .state::<crate::system::SystemServices>()
-                .paths
-                .config_directory()
-                .map_err(failed)?;
+            let directory = app.services.paths.config_directory().map_err(failed)?;
             crate::actions::save_project_yaml_with_catalog(
                 &registry.plugins,
-                app.state::<crate::system::SystemServices>().files.as_ref(),
+                app.services.files.as_ref(),
                 &directory,
                 id,
                 &yaml,

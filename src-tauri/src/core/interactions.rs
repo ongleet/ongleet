@@ -7,7 +7,6 @@ use std::{
     sync::{mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
-use tauri::{Emitter, State};
 
 type Reply = Result<Value, String>;
 struct Pending {
@@ -164,7 +163,7 @@ fn authorize(registry: &SessionRegistry, caller: Option<(u64, &str)>) -> Result<
     Ok(())
 }
 pub fn execute(
-    app: &tauri::AppHandle,
+    app: &crate::server::Host,
     shared: &Arc<Mutex<SessionRegistry>>,
     caller: Option<(u64, &str)>,
     id: u64,
@@ -360,8 +359,7 @@ pub fn execute(
     })
 }
 /// Catch a wake request emitted before the tab host installed its listener.
-#[tauri::command]
-pub fn sdk_tab_wake_pending(state: State<'_, AppRegistry>, id: u64) -> Result<bool, SdkError> {
+pub fn sdk_tab_wake_pending(state: &AppRegistry, id: u64) -> Result<bool, SdkError> {
     let registry = state.0.lock().map_err(|e| SdkError::from(e.to_string()))?;
     registry.open_plugin_tab(id).map_err(SdkError::from)?;
     Ok(registry
@@ -371,10 +369,9 @@ pub fn sdk_tab_wake_pending(state: State<'_, AppRegistry>, id: u64) -> Result<bo
         .values()
         .any(|p| p.target == id && p.ready.is_some()))
 }
-#[tauri::command]
 pub async fn sdk_interaction(
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
+    app: crate::server::Host,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     target: u64,
@@ -382,7 +379,7 @@ pub async fn sdk_interaction(
     args: Value,
 ) -> Result<Value, SdkError> {
     let shared = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         execute(
             &app,
             &shared,
@@ -396,9 +393,8 @@ pub async fn sdk_interaction(
     .map_err(|e| SdkError::from(e.to_string()))?
     .map_err(SdkError::from)
 }
-#[tauri::command]
 pub fn sdk_interaction_register(
-    state: State<'_, AppRegistry>,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     enabled: bool,
@@ -437,9 +433,8 @@ pub fn sdk_interaction_register(
     }
     Ok(())
 }
-#[tauri::command]
 pub fn sdk_interaction_reply(
-    state: State<'_, AppRegistry>,
+    state: &AppRegistry,
     id: u64,
     attachment: String,
     request_id: u64,

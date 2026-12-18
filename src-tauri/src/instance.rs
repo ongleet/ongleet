@@ -13,7 +13,6 @@ use std::{
     thread::JoinHandle,
     time::Duration,
 };
-use tauri::Manager;
 
 pub fn show(
     transport: &dyn crate::system::ControlTransport,
@@ -61,7 +60,7 @@ pub fn detach_terminal_launch(
             crate::control::protocol::Command::Status,
             Duration::from_secs(1),
         )
-        .is_ok_and(|response| response.ok)
+        .is_ok_and(|response| response.ok && response.data.is_some_and(|d| d["visible"] == true))
         {
             return Ok(true);
         }
@@ -114,7 +113,7 @@ impl Instance {
     pub fn start(
         transport: &dyn crate::system::ControlTransport,
         path: crate::system::ControlEndpoint,
-        app: tauri::AppHandle,
+        app: crate::server::Host,
     ) -> Result<Self, String> {
         let listener = transport.listen(&path)?;
         let stop = Arc::new(AtomicBool::new(false));
@@ -181,21 +180,10 @@ impl Instance {
                             match effect {
                                 Effect::None => {}
                                 Effect::Show => {
-                                    let handle = app.clone();
-                                    let _ = app.run_on_main_thread(move || {
-                                        if let Some(window) = handle.get_webview_window("main") {
-                                            if crate::window_state::activate(&window).is_ok() {
-                                                handle
-                                                    .state::<crate::Lifecycle>()
-                                                    .visible
-                                                    .store(true, Ordering::Release);
-                                            }
-                                        }
-                                    });
+                                    let _ = app.push(crate::wire::Frame::Show);
                                 }
                                 Effect::Quit => {
-                                    let handle = app.clone();
-                                    let _ = app.run_on_main_thread(move || handle.exit(0));
+                                    app.stop();
                                 }
                             }
                         });

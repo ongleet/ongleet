@@ -12,8 +12,11 @@ mod diagnostics;
 mod runtime;
 pub mod system;
 use crate::core::desktop as desktop_input;
+mod client;
 mod instance;
+mod operations;
 mod plugins;
+mod server;
 mod session;
 mod storage;
 mod terminal_session;
@@ -29,22 +32,13 @@ use tauri::{Emitter, Manager, State};
 use terminal_session::Status;
 
 #[tauri::command]
-fn installed_plugins(state: State<AppRegistry>) -> Result<serde_json::Value, String> {
-    Ok(serde_json::json!(state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .plugins
-        .installed()))
-}
-
-#[tauri::command]
 fn platform_capabilities(
     services: State<'_, system::SystemServices>,
 ) -> system::PlatformCapabilities {
     services.desktop.capabilities()
 }
 
+#[derive(Clone)]
 struct AppRegistry(Arc<Mutex<SessionRegistry>>);
 
 struct Lifecycle {
@@ -58,523 +52,6 @@ impl Default for Lifecycle {
             visible: AtomicBool::new(true),
         }
     }
-}
-
-#[tauri::command]
-fn actions(
-    services: State<'_, system::SystemServices>,
-    state: State<AppRegistry>,
-    session_id: u64,
-) -> Result<Vec<actions::Action>, String> {
-    let registry = state.0.lock().map_err(|e| e.to_string())?;
-    let group = registry.session_project(session_id)?;
-    actions::load_project_with_catalog(
-        &registry.plugins,
-        &services,
-        &services.paths.config_directory()?,
-        group,
-    )
-}
-
-#[tauri::command]
-fn project_config(
-    services: State<'_, system::SystemServices>,
-    state: State<AppRegistry>,
-    id: u64,
-) -> Result<String, String> {
-    state.0.lock().map_err(|e| e.to_string())?.project(id)?;
-    let directory = services.paths.config_directory()?;
-    actions::load_project_with_catalog(
-        &state.0.lock().map_err(|e| e.to_string())?.plugins,
-        &services,
-        &directory,
-        id,
-    )?;
-    Ok(actions::project_path(&directory, id)
-        .to_string_lossy()
-        .into())
-}
-
-#[tauri::command]
-fn project_actions(
-    services: State<'_, system::SystemServices>,
-    state: State<AppRegistry>,
-    id: u64,
-) -> Result<String, String> {
-    state.0.lock().map_err(|e| e.to_string())?.project(id)?;
-    actions::read_project_yaml_with(&services, &services.paths.config_directory()?, id)
-}
-
-#[tauri::command]
-fn save_project_actions(
-    services: State<'_, system::SystemServices>,
-    state: State<AppRegistry>,
-    id: u64,
-    yaml: String,
-) -> Result<(), String> {
-    let registry = state.0.lock().map_err(|e| e.to_string())?;
-    registry.project(id)?;
-    actions::save_project_yaml_with_catalog(
-        &registry.plugins,
-        services.files.as_ref(),
-        &services.paths.config_directory()?,
-        id,
-        &yaml,
-    )
-}
-
-#[tauri::command]
-fn default_actions(services: State<'_, system::SystemServices>) -> Result<String, String> {
-    actions::read_default_yaml_with(&services, &services.paths.config_directory()?)
-}
-
-#[tauri::command]
-fn default_config(services: State<'_, system::SystemServices>) -> Result<String, String> {
-    Ok(services
-        .paths
-        .config_directory()?
-        .join("actions.yaml")
-        .to_string_lossy()
-        .into())
-}
-
-#[tauri::command]
-fn save_default_actions(
-    state: State<AppRegistry>,
-    services: State<'_, system::SystemServices>,
-    yaml: String,
-) -> Result<(), String> {
-    actions::save_default_yaml_with_catalog(
-        &state.0.lock().map_err(|e| e.to_string())?.plugins,
-        services.files.as_ref(),
-        &services.paths.config_directory()?,
-        &yaml,
-    )
-}
-
-#[tauri::command]
-fn parse_actions(state: State<AppRegistry>, yaml: String) -> Result<actions::Config, String> {
-    actions::parse_config_with_catalog(&yaml, &state.0.lock().map_err(|e| e.to_string())?.plugins)
-}
-
-#[tauri::command]
-fn format_actions(state: State<AppRegistry>, config: actions::Config) -> Result<String, String> {
-    let yaml = serde_yaml_ng::to_string(&config).map_err(|e| e.to_string())?;
-    actions::parse_config_with_catalog(&yaml, &state.0.lock().map_err(|e| e.to_string())?.plugins)?;
-    Ok(yaml)
-}
-
-#[tauri::command]
-fn create_project(
-    state: State<AppRegistry>,
-    name: String,
-    root_directory: String,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .create_project(name, root_directory)
-}
-
-#[tauri::command]
-fn update_project(
-    state: State<AppRegistry>,
-    id: u64,
-    name: String,
-    root_directory: String,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .update_project(id, name, root_directory)
-}
-
-#[tauri::command]
-fn fold_project(state: State<AppRegistry>, id: u64, collapsed: bool) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .fold_project(id, collapsed)
-}
-
-#[tauri::command]
-fn close_project(state: State<AppRegistry>, id: u64) -> Result<Snapshot, String> {
-    state.0.lock().map_err(|e| e.to_string())?.close_project(id)
-}
-
-#[tauri::command]
-fn create_tab(
-    services: State<'_, system::SystemServices>,
-    state: State<AppRegistry>,
-    session_id: u64,
-    action_id: String,
-) -> Result<Snapshot, String> {
-    let template = actions(services, state.clone(), session_id)?
-        .into_iter()
-        .find(|t| t.id == action_id)
-        .ok_or("Action is unavailable")?;
-    if template.kind == "command" {
-        return Err("External actions cannot open a tab".into());
-    }
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .create_plugin_tab_with_focus(
-            session_id,
-            template.name,
-            template.kind,
-            template.config_version,
-            template.config,
-            true,
-        )
-}
-
-#[tauri::command]
-fn create_custom_tab(
-    state: State<AppRegistry>,
-    session_id: u64,
-    name: String,
-    kind: String,
-    config_version: u32,
-    config: serde_json::Value,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .create_plugin_tab_with_focus(session_id, name, kind, config_version, config, true)
-}
-
-#[tauri::command]
-async fn run_external_action(
-    services: State<'_, system::SystemServices>,
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
-    session_id: u64,
-    action_id: String,
-) -> Result<u32, String> {
-    let directory = services.paths.config_directory()?;
-    let services = services.inner().clone();
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        let prepared = registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .prepare_external(session_id, &action_id, &directory)?;
-        actions::external::launch_with(
-            &services,
-            prepared,
-            Arc::new(move |exit| {
-                let _ = app.emit("external-action-exited", exit);
-            }),
-        )
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn set_tab_layout(
-    state: State<AppRegistry>,
-    id: u64,
-    direction: Option<String>,
-    secondary: Vec<u64>,
-    selected: Option<u64>,
-    ratio: f64,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .set_tab_layout(id, direction, secondary, selected, ratio)
-}
-
-#[tauri::command]
-fn select_tab(state: State<AppRegistry>, id: u64) -> Result<Snapshot, String> {
-    state.0.lock().map_err(|e| e.to_string())?.select_tab(id)
-}
-
-#[tauri::command]
-fn rename_tab(state: State<AppRegistry>, id: u64, name: String) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .rename_tab(id, name)
-}
-
-#[tauri::command]
-fn configure_plugin_tab(
-    state: State<AppRegistry>,
-    id: u64,
-    config: serde_json::Value,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .configure_plugin_tab(id, config)
-}
-
-#[tauri::command]
-fn configure_tab(
-    state: State<AppRegistry>,
-    id: u64,
-    config: TabConfig,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .configure_tab(id, config)
-}
-
-#[tauri::command]
-fn reorder_tab(state: State<AppRegistry>, id: u64, position: usize) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .reorder_tab(id, position)
-}
-
-#[tauri::command]
-async fn close_tab(
-    state: State<'_, AppRegistry>,
-    id: u64,
-    confirmed: bool,
-) -> Result<Snapshot, String> {
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        application::lifecycle::close_tab(&registry, id, confirmed, false)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn open_tab(state: State<AppRegistry>, id: u64) -> Result<Snapshot, String> {
-    state.0.lock().map_err(|e| e.to_string())?.open_tab(id)
-}
-
-#[tauri::command]
-fn archives(state: State<AppRegistry>) -> Result<session::archives::ArchiveList, String> {
-    Ok(state.0.lock().map_err(|e| e.to_string())?.archives())
-}
-#[tauri::command]
-async fn archive_tab(
-    state: State<'_, AppRegistry>,
-    id: u64,
-    confirmed: bool,
-) -> Result<Snapshot, String> {
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        application::lifecycle::close_tab(&registry, id, confirmed, true)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-#[tauri::command]
-async fn restore_archive(state: State<'_, AppRegistry>, id: u64) -> Result<Snapshot, String> {
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .restore_archive(id)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-#[tauri::command]
-async fn purge_archive(
-    state: State<'_, AppRegistry>,
-    id: u64,
-    confirmed: bool,
-) -> Result<Snapshot, String> {
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .purge_archive(id, confirmed)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-#[tauri::command]
-async fn prune_archives(state: State<'_, AppRegistry>, confirmed: bool) -> Result<usize, String> {
-    if !confirmed {
-        return Err("Explicit confirmation is required to prune archives".into());
-    }
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        registry
-            .lock()
-            .map_err(|e| e.to_string())?
-            .purge_expired_archives(session::archives::now()?)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn sessions(state: State<AppRegistry>) -> Result<Snapshot, String> {
-    Ok(state.0.lock().map_err(|e| e.to_string())?.snapshot())
-}
-
-#[tauri::command]
-fn create_session(
-    services: State<'_, system::SystemServices>,
-    state: State<AppRegistry>,
-    name: String,
-    directory: String,
-    project_id: Option<u64>,
-    description: Option<String>,
-) -> Result<Snapshot, String> {
-    let directory_config = services.paths.config_directory()?;
-    let mut registry = state.0.lock().map_err(|e| e.to_string())?;
-    registry.create_from_first_action(
-        project_id,
-        name,
-        directory,
-        &directory_config,
-        description.unwrap_or_default(),
-        true,
-    )
-}
-
-#[tauri::command]
-fn update_session(
-    state: State<AppRegistry>,
-    id: u64,
-    name: String,
-    directory: String,
-    project_id: Option<u64>,
-    description: Option<String>,
-) -> Result<Snapshot, String> {
-    let mut registry = state.0.lock().map_err(|e| e.to_string())?;
-    let project_id = project_id.unwrap_or(registry.session_project(id)?);
-    registry.update_details(id, project_id, name, directory, description)
-}
-
-#[tauri::command]
-fn select_session(state: State<AppRegistry>, id: u64) -> Result<Snapshot, String> {
-    state.0.lock().map_err(|e| e.to_string())?.select(id)
-}
-
-#[tauri::command]
-fn reorder_session(
-    state: State<AppRegistry>,
-    id: u64,
-    position: usize,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .reorder(id, position)
-}
-
-#[tauri::command]
-fn reorder_project(
-    state: State<AppRegistry>,
-    id: u64,
-    position: usize,
-) -> Result<Snapshot, String> {
-    state
-        .0
-        .lock()
-        .map_err(|e| e.to_string())?
-        .reorder_project(id, position)
-}
-
-#[tauri::command]
-async fn close_session(
-    state: State<'_, AppRegistry>,
-    id: u64,
-    confirmed: bool,
-) -> Result<Snapshot, String> {
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        application::lifecycle::close_session(&registry, id, confirmed)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-async fn shutdown(state: State<'_, AppRegistry>, confirmed: bool) -> Result<(), String> {
-    let registry = state.0.clone();
-    tauri::async_runtime::spawn_blocking(move || {
-        application::lifecycle::shutdown(&registry, confirmed)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct ApplicationStatus {
-    running_terminals: usize,
-    visible: bool,
-}
-
-#[tauri::command]
-fn application_status(
-    app: tauri::AppHandle,
-    state: State<AppRegistry>,
-) -> Result<ApplicationStatus, String> {
-    let mut registry = state.0.lock().map_err(|e| e.to_string())?;
-    let mut running_terminals = 0;
-    for session in registry.runtime.terminals.values_mut() {
-        if matches!(session.status()?, Status::Running) {
-            running_terminals += 1;
-        }
-    }
-    Ok(ApplicationStatus {
-        running_terminals,
-        visible: app
-            .get_webview_window("main")
-            .is_some_and(|window| window.is_visible().unwrap_or(false)),
-    })
-}
-
-#[tauri::command]
-async fn quit(
-    app: tauri::AppHandle,
-    state: State<'_, AppRegistry>,
-    confirmed: bool,
-) -> Result<(), String> {
-    finish_quit(app, state.0.clone(), confirmed).await
-}
-
-async fn finish_quit(
-    app: tauri::AppHandle,
-    registry: Arc<Mutex<SessionRegistry>>,
-    confirmed: bool,
-) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        application::lifecycle::shutdown(&registry, confirmed)
-    })
-    .await
-    .map_err(|e| e.to_string())??;
-    let lifecycle = app.state::<Lifecycle>();
-    lifecycle.quitting.store(true, Ordering::Release);
-    app.exit(0);
-    Ok(())
-}
-
-#[tauri::command]
-fn defaults(services: State<'_, system::SystemServices>) -> Result<(String, String), String> {
-    Ok((
-        std::env::var("HOME").map_err(|e| e.to_string())?,
-        services.paths.default_shell(),
-    ))
 }
 
 pub fn launch(services: system::SystemServices) {
@@ -591,12 +68,14 @@ pub fn launch(services: system::SystemServices) {
 }
 
 fn run(services: system::SystemServices) -> Result<(), String> {
-    let context = tauri::generate_context!();
     let directory = services
         .paths
         .data_directory(control::paths::APPLICATION_ID)?;
     let socket = services.paths.control_endpoint(&directory)?;
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["--server"] {
+        return server::run(services, directory, socket);
+    }
     if args == ["--help"] {
         println!("Ongleet\n  (no arguments)  Start or show the application\n  --show          Show a running instance; fail if unavailable\n  --foreground    Keep the GUI attached to the launching terminal\n  --migrate       Migrate config/data and database schema without opening a window");
         return Ok(());
@@ -640,39 +119,15 @@ fn run(services: system::SystemServices) -> Result<(), String> {
     {
         return Ok(());
     }
-    branding::migrate_with(
-        services.files.as_ref(),
-        &directory,
-        &services.paths.config_directory()?,
-    )?;
-    if let Err(error) =
-        tauri::async_runtime::block_on(core::credentials::migrate_with(services.secrets.as_ref()))
-    {
-        if error.starts_with("Conflicting") {
-            return Err(error);
-        }
-        eprintln!("{error}");
-    }
-    let registry = match SessionRegistry::open_with(&directory, services.clone()) {
-        Ok(registry) => registry,
-        Err(error) => {
-            // A simultaneous launch may own the lock before its socket is ready.
-            for _ in 0..40 {
-                if instance::show(services.transport.as_ref(), &socket).is_ok() {
-                    return Ok(());
-                }
-                std::thread::sleep(std::time::Duration::from_millis(25));
-            }
-            return Err(error);
-        }
+    let Some(connection) = client::connect(&services, &directory)? else {
+        return Ok(());
     };
+    let context = tauri::generate_context!();
     if let Err(error) =
         diagnostics::init(services.files.clone(), services.paths.as_ref(), &directory)
     {
-        eprintln!("Could not initialize diagnostic log: {error}");
+        eprintln!("{error}");
     }
-    branding::migrate_yaml(services.files.as_ref(), &services.paths.config_directory()?)?;
-    actions::migrate_projects(&services.paths.config_directory()?)?;
     // GTK's fallback Wayland app ID must match the installed desktop filename.
     // Keep the GTK application non-unique so isolated XDG instances still work.
     services.desktop.initialize();
@@ -682,11 +137,8 @@ fn run(services: system::SystemServices) -> Result<(), String> {
         .register_uri_scheme_protocol("ongleet-plugin", |context, request| {
             let result = context
                 .app_handle()
-                .state::<AppRegistry>()
-                .0
-                .lock()
-                .map_err(|e| e.to_string())
-                .and_then(|registry| registry.plugins.asset(request.uri().path()));
+                .state::<client::Client>()
+                .asset(request.uri().path());
             match result {
                 Ok((bytes, mime)) => tauri::http::Response::builder()
                     .header("Content-Type", mime)
@@ -701,7 +153,6 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             }
         })
         .manage(services.clone())
-        .manage(AppRegistry(Arc::new(Mutex::new(registry))))
         .manage(Lifecycle::default())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
@@ -715,19 +166,7 @@ fn run(services: system::SystemServices) -> Result<(), String> {
                     window.open_devtools();
                 }
             }
-            app.state::<AppRegistry>()
-                .0
-                .lock()
-                .map_err(|e| std::io::Error::other(e.to_string()))?
-                .set_actions_directory(services.paths.config_directory()?);
-            app.manage(
-                instance::Instance::start(
-                    services.transport.as_ref(),
-                    socket,
-                    app.handle().clone(),
-                )
-                .map_err(std::io::Error::other)?,
-            );
+            app.manage(client::Client::start(connection, app.handle().clone())?);
             Ok(())
         })
         .on_page_load(|webview, payload| {
@@ -736,10 +175,8 @@ fn run(services: system::SystemServices) -> Result<(), String> {
                 .desktop
                 .page_load(format!("{:?}", payload.event()));
             if matches!(payload.event(), tauri::webview::PageLoadEvent::Started) {
-                if let Some(state) = webview.try_state::<AppRegistry>() {
-                    if let Ok(mut registry) = state.0.lock() {
-                        registry.runtime.interactions.disconnect();
-                    }
+                if let Some(state) = webview.try_state::<client::Client>() {
+                    state.reload();
                 }
             }
         })
@@ -751,64 +188,20 @@ fn run(services: system::SystemServices) -> Result<(), String> {
                 let _ = window.emit("application-close-requested", ());
             }
         })
-        .invoke_handler(tauri::generate_handler![
-            installed_plugins,
-            platform_capabilities,
-            archives,
-            archive_tab,
-            restore_archive,
-            purge_archive,
-            prune_archives,
-            create_project,
-            update_project,
-            fold_project,
-            close_project,
-            project_config,
-            project_actions,
-            default_actions,
-            default_config,
-            save_default_actions,
-            parse_actions,
-            format_actions,
-            save_project_actions,
-            diagnostics::diagnostics_enabled,
-            diagnostics::set_diagnostics,
-            application_status,
-            quit,
-            defaults,
-            sessions,
-            create_session,
-            update_session,
-            select_session,
-            reorder_session,
-            reorder_project,
-            desktop_input::terminal_clipboard,
-            desktop_input::write_primary_selection,
-            desktop_input::open_terminal_link,
-            close_session,
-            core::commands::sdk_attach,
-            core::commands::sdk_detach,
-            core::commands::sdk_request,
-            core::interactions::sdk_tab_wake_pending,
-            core::interactions::sdk_interaction,
-            core::interactions::sdk_interaction_register,
-            core::interactions::sdk_interaction_reply,
-            core::commands::sdk_pty,
-            core::commands::sdk_pty_connect,
-            create_tab,
-            create_custom_tab,
-            run_external_action,
-            actions,
-            select_tab,
-            set_tab_layout,
-            rename_tab,
-            configure_tab,
-            configure_plugin_tab,
-            reorder_tab,
-            close_tab,
-            open_tab,
-            shutdown
-        ])
+        .invoke_handler(move |invoke| {
+            if !matches!(
+                invoke.message.command(),
+                "platform_capabilities"
+                    | "diagnostics_enabled"
+                    | "set_diagnostics"
+                    | "terminal_clipboard"
+                    | "write_primary_selection"
+                    | "open_terminal_link"
+            ) {
+                return client::backend(invoke);
+            }
+            desktop_handler()(invoke)
+        })
         .build(context)
         .map_err(|e| e.to_string())?
         .run(|app, event| {
@@ -831,13 +224,18 @@ fn run(services: system::SystemServices) -> Result<(), String> {
             }
             if let tauri::RunEvent::Exit = event {
                 app.state::<window_state::WindowState>().save();
-                // Control workers are joined below; wake any bounded terminal waits first.
-                if let Ok(registry) = app.state::<AppRegistry>().0.lock() {
-                    registry.runtime.release_waits();
-                }
-                app.state::<instance::Instance>().stop();
-                let _ = application::lifecycle::shutdown(&app.state::<AppRegistry>().0, true);
             }
         });
     Ok(())
+}
+
+fn desktop_handler() -> impl Fn(tauri::ipc::Invoke) -> bool {
+    tauri::generate_handler![
+        platform_capabilities,
+        diagnostics::diagnostics_enabled,
+        diagnostics::set_diagnostics,
+        desktop_input::terminal_clipboard,
+        desktop_input::write_primary_selection,
+        desktop_input::open_terminal_link
+    ]
 }
