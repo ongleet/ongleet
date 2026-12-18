@@ -8,6 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::ipc::Channel;
+use tokio::sync::Semaphore;
 use wire::{Frame, Stream, VERSION};
 
 pub fn connect(
@@ -68,10 +69,48 @@ struct Routes {
     pending: HashMap<u64, mpsc::Sender<Reply>>,
     outputs: HashMap<u64, (u64, String, Channel<Value>)>,
     failed: bool,
+    generation: u64,
+}
+// Leave room for synchronous asset/reload calls and for replies that can
+// unblock work already in flight. Wait before allocating a blocking worker.
+struct Admission {
+    ordinary: Semaphore,
+    control: Semaphore,
+    ordinary_capacity: Semaphore,
+    control_capacity: Semaphore,
+}
+impl Default for Admission {
+    fn default() -> Self {
+        Self {
+            ordinary: Semaphore::new(wire::MAX_IN_FLIGHT - 16),
+            control: Semaphore::new(8),
+            ordinary_capacity: Semaphore::new(1024),
+            control_capacity: Semaphore::new(256),
+        }
+    }
+}
+impl Admission {
+    fn lane(&self, name: &str, args: &Value) -> (&Semaphore, &Semaphore) {
+        let control = match name {
+            "sdk_interaction_reply" | "sdk_interaction_register" | "quit" => true,
+            "sdk_pty" => args["request"]["operation"] == "acknowledge",
+            "sdk_request" => matches!(
+                args["request"]["operation"].as_str(),
+                Some("cancel" | "httpCancel")
+            ),
+            _ => false,
+        };
+        if control {
+            (&self.control, &self.control_capacity)
+        } else {
+            (&self.ordinary, &self.ordinary_capacity)
+        }
+    }
 }
 #[derive(Clone)]
 pub struct Client {
     routes: Arc<Mutex<Routes>>,
+    admission: Arc<Admission>,
     writer: Arc<Mutex<(u64, Stream)>>,
 }
 impl Client {
@@ -79,6 +118,7 @@ impl Client {
         let routes = Arc::new(Mutex::new(Routes::default()));
         let client = Self {
             routes: routes.clone(),
+            admission: Arc::default(),
             writer: Arc::new(Mutex::new((0, stream.writer().map_err(|e| e.to_string())?))),
         };
         thread::spawn(move || {
@@ -133,7 +173,13 @@ impl Client {
         });
         Ok(client)
     }
-    fn call(&self, name: String, args: Value, output: Option<Channel<Value>>) -> Reply {
+    fn call(
+        &self,
+        name: String,
+        args: Value,
+        output: Option<Channel<Value>>,
+        generation: Option<u64>,
+    ) -> Reply {
         let (tx, rx) = mpsc::channel();
         let mut writer = self.writer.lock().unwrap();
         writer.0 += 1;
@@ -143,7 +189,10 @@ impl Client {
             if routes.failed {
                 return Err("Ongleet server disconnected".into());
             }
-            if routes.pending.len() >= 64 {
+            if generation.is_some_and(|page| page != routes.generation) {
+                return Err("WebView reloaded".into());
+            }
+            if routes.pending.len() >= wire::MAX_IN_FLIGHT {
                 return Err("Too many pending desktop requests".into());
             }
             if name == "sdk_detach" || name == "sdk_pty_connect" {
@@ -178,13 +227,17 @@ impl Client {
     }
     pub fn asset(&self, path: &str) -> Result<(Vec<u8>, String), String> {
         let value = self
-            .call("asset".into(), serde_json::json!({"path":path}), None)
+            .call("asset".into(), serde_json::json!({"path":path}), None, None)
             .map_err(|e| e.to_string())?;
         serde_json::from_value(value).map_err(|e| e.to_string())
     }
     pub fn reload(&self) {
-        self.routes.lock().unwrap().outputs.clear();
-        let _ = self.call("reload".into(), Value::Null, None);
+        {
+            let mut routes = self.routes.lock().unwrap();
+            routes.generation += 1;
+            routes.outputs.clear();
+        }
+        let _ = self.call("reload".into(), Value::Null, None, None);
     }
 }
 fn exit(app: &tauri::AppHandle, code: i32) {
@@ -213,9 +266,10 @@ pub fn backend(invoke: tauri::ipc::Invoke) -> bool {
     };
     let app = webview.app_handle().clone();
     let client = app.state::<Client>().inner().clone();
+    let generation = client.routes.lock().unwrap().generation;
     tauri::async_runtime::spawn(async move {
         invoke.resolver.respond(
-            forward(app, client, name, args, output)
+            forward(app, client, name, args, output, generation)
                 .await
                 .map_err(Into::into),
         );
@@ -228,15 +282,50 @@ async fn forward(
     name: String,
     args: Value,
     output: Option<Channel<Value>>,
+    generation: u64,
 ) -> Reply {
+    let (lane, capacity) = client.admission.lane(&name, &args);
+    let _queued = capacity
+        .try_acquire()
+        .map_err(|_| "Desktop request queue full")?;
+    let slot = lane.acquire().await.map_err(|_| "Desktop disconnected")?;
     let open = name == "sdk_request" && args["request"]["operation"] == "openFile";
-    let value = tauri::async_runtime::spawn_blocking(move || client.call(name, args, output))
-        .await
-        .map_err(|e| e.to_string())??;
+    let bridge = client.clone();
+    let value = tauri::async_runtime::spawn_blocking(move || {
+        bridge.call(name, args, output, Some(generation))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    drop(slot);
     if open {
         desktop_input::open_terminal_link(app, value.as_str().ok_or("Invalid link")?.into())
             .await?;
         return Ok(Value::Null);
     }
     Ok(value)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn saturated_requests_leave_room_for_acks_and_interaction_replies() {
+        let admission = Admission::default();
+        let (ordinary, _) = admission.lane("sessions", &Value::Null);
+        let occupied = ordinary
+            .acquire_many(ordinary.available_permits() as u32)
+            .await
+            .unwrap();
+        assert!(ordinary.try_acquire().is_err());
+        let ack = serde_json::json!({"request":{"operation":"acknowledge"}});
+        let _ack = admission.lane("sdk_pty", &ack).0.try_acquire().unwrap();
+        let _reply = admission
+            .lane("sdk_interaction_reply", &Value::Null)
+            .0
+            .try_acquire()
+            .unwrap();
+        drop(occupied);
+        assert!(ordinary.try_acquire().is_ok());
+    }
 }

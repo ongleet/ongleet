@@ -30,7 +30,7 @@ serde_yaml_ng = "0.10.0"
 diesel = { version = "2.3", features = ["sqlite"] }
 
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
-tokio = { version = "1", features = ["time", "macros"] }
+tokio = { version = "1", features = ["time", "macros", "sync"] }
 
 [target.'cfg(unix)'.dependencies]
 portable-pty = "0.9"

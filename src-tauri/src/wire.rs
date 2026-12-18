@@ -5,6 +5,7 @@ use serde_json::Value;
 use std::io::{Read, Write};
 
 pub type Stream = Box<dyn ControlConnection>;
+pub const MAX_IN_FLIGHT: usize = 64;
 pub const VERSION: u32 = 1;
 const LIMIT: usize = 32 * 1024 * 1024;
 pub fn endpoint(

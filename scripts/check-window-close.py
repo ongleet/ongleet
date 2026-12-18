@@ -116,6 +116,27 @@ def run(args):
             wait_for(lambda: client.js("return !!document.querySelector('[aria-label=\"Create session\"]:not(:disabled)')"), "frontend ready")
             pid = cli("app", "status")["pid"]
             application_pids.append(pid)
+            if args.burst:
+                children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+                server, = [int(child) for child in children if b"--server" in Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")]
+                # Hold replies until the desktop has issued more than one full window.
+                os.kill(server, signal.SIGSTOP)
+                try:
+                    client.js("""
+                        const invoke = window.__TAURI_INTERNALS__.invoke;
+                        window.burst = Promise.allSettled(Array.from({length: 256}, () => invoke('sessions', {})));
+                    """)
+                    time.sleep(.5)
+                finally:
+                    os.kill(server, signal.SIGCONT)
+                failures = client.request("POST", "/execute/async", {
+                    "script": """const done = arguments[0];
+                        window.burst.then(results => done(results.filter(r => r.status !== 'fulfilled' ||
+                            !Array.isArray(r.value.sessions)).map(r => String(r.reason))));""",
+                    "args": [],
+                })
+                assert not failures, (len(failures), failures[:3])
+                mark("256 concurrent requests survive a stalled server")
             snapshot = client.invoke("create_project", {"name": "Close test", "rootDirectory": str(directory)})
             project = snapshot["projects"][-1]["id"]
             pid_file = directory / "terminal.pid"
@@ -291,5 +312,6 @@ if __name__ == "__main__":
     parser.add_argument("--driver", required=True)
     parser.add_argument("--xvfb", required=True)
     parser.add_argument("--server-crash", action="store_true")
+    parser.add_argument("--burst", action="store_true")
     parser.add_argument("--reconnect", action="store_true")
     run(parser.parse_args())

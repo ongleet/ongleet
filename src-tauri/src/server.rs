@@ -86,7 +86,7 @@ fn requests(app: Host, peer: Arc<Peer>, mut stream: Stream, rt: tokio::runtime::
         }
         last = id;
         workers.retain(|w| !w.is_finished());
-        if workers.len() >= 64 {
+        if workers.len() >= wire::MAX_IN_FLIGHT {
             let _ = peer.send(Frame::Reply(id, Err("Server busy".into())));
             continue;
         }

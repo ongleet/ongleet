@@ -14,7 +14,11 @@ writer lock must be held before binding either endpoint.
 `wire.rs` frames JSON with a big-endian u32 length capped at 32 MiB. Both
 peers check OS identity before the version handshake. Each connection has
 monotonically increasing request IDs, up to 64 concurrent calls and a dedicated
-reader. Replies may arrive out of order. Output callbacks retain their original
+reader. The desktop admits 48 ordinary calls and eight control calls, leaving
+eight slots for synchronous assets and reload. Bursts wait asynchronously before
+taking a worker. Admission is bounded at 1024 ordinary and 256 control requests
+including active calls. Reload invalidates queued calls from the previous page.
+Replies may arrive out of order. Output callbacks retain their original
 peer. Disconnect invalidates attachments, cancels plugin jobs and wakes PTY
 readers. Pending operations drain before a new client can attach.
 
