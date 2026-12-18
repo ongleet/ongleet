@@ -447,3 +447,8 @@ mod contract_tests {
             .is_err());
     }
 }
+
+#[cfg(all(feature = "web", target_os = "linux"))]
+pub(crate) use linux::web;
+#[cfg(all(feature = "web", not(target_os = "linux")))]
+compile_error!("Web sessions require Linux");

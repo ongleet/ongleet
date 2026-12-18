@@ -1,3 +1,4 @@
+import { connectWeb, restored } from './web';
 import { open, invoke, listen } from './backend';
 import { usePluginCatalog } from './plugins';
 import { useDiagnostics } from './useDiagnostics';
@@ -880,9 +881,8 @@ function ShortcutHelp({ close }: { close: () => void }) {
 function App() {
   usePluginCatalog();
   useLocale();
-  const [appearanceReady, setAppearanceReady] = useState(!isTauri());
+  const [appearanceReady, setAppearanceReady] = useState(false);
   useEffect(() => {
-    if (!isTauri()) return;
     let active = true;
     void invoke<string>('default_actions')
       .then((yaml) =>
@@ -987,10 +987,6 @@ function App() {
   }, []);
 
   useEffect(() => {
-    if (!isTauri()) {
-      report('Native backend unavailable. Start with mise exec -- npm run tauri -- dev.');
-      return;
-    }
     let disposed = false;
     let pending: ReturnType<typeof setTimeout> | undefined;
     const unlistenExternal = listen<{ name: string; code: number | null; error: string | null }>(
@@ -1012,6 +1008,7 @@ function App() {
       .then(async () => {
         if (disposed) return;
         const [, defaults] = await Promise.all([refresh(), invoke<[string, string]>('defaults')]);
+        restored();
         if (!disposed) {
           setDefaults(defaults);
           setReady(true);
@@ -1432,5 +1429,6 @@ function App() {
 
 applyAppearance();
 appearance.subscribe(applyAppearance);
-
-createRoot(document.getElementById('root')!).render(<App />);
+const render = () => createRoot(document.getElementById('root')!).render(<App />);
+if (isTauri()) render();
+else void connectWeb(render);

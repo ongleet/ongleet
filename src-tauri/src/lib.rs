@@ -71,6 +71,8 @@ pub fn serve(services: system::SystemServices) -> Result<(), String> {
     }
     let args: Vec<_> = std::env::args_os().skip(1).collect();
     if args == ["--help"] {
+        #[cfg(feature = "web")]
+        println!("ongleet-server --print-web-socket | --web-session [--port PORT]");
         println!("ongleet-server [--print-socket]\nRun the workspace server in the foreground. Stop with ongleet app quit --confirm.");
         return Ok(());
     }
@@ -80,6 +82,14 @@ pub fn serve(services: system::SystemServices) -> Result<(), String> {
     if args == ["--print-socket"] {
         println!("{}", wire::endpoint(&services, &directory)?.address()?);
         return Ok(());
+    }
+    #[cfg(feature = "web")]
+    if !args.is_empty() {
+        return system::web::run(
+            &directory,
+            wire::endpoint(&services, &directory)?.address()?,
+            args,
+        );
     }
     if !args.is_empty() {
         return Err("Unknown server arguments. Use --help".into());

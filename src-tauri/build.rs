@@ -1,4 +1,6 @@
 fn main() {
+    #[cfg(feature = "web")]
+    println!("cargo:rerun-if-changed=../dist");
     // Compile the same manifests Vite consumes; no JavaScript runs in Rust.
     let directory = std::path::Path::new("../src/plugins");
     println!("cargo:rerun-if-changed={}", directory.display());

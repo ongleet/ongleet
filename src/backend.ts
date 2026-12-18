@@ -1,3 +1,5 @@
+import { web } from './web';
+import { isTauri } from '@tauri-apps/api/core';
 import { Channel, invoke as nativeInvoke } from '@tauri-apps/api/core';
 import { listen as nativeListen } from '@tauri-apps/api/event';
 
@@ -9,7 +11,7 @@ export async function open(options: {
   title?: string;
   defaultPath?: string;
 }) {
-  if (await nativeInvoke<boolean>('forwarded_server')) {
+  if (!isTauri() || (await nativeInvoke<boolean>('forwarded_server'))) {
     const { openServerPicker } = await import('./ServerPicker');
     return openServerPicker(options.directory, options.defaultPath);
   }
@@ -30,4 +32,4 @@ const desktop: Backend = {
   listen: nativeListen,
   stream: <T>() => new Channel<T>(),
 };
-export const { invoke, listen, stream } = desktop;
+export const { invoke, listen, stream } = isTauri() ? desktop : web;

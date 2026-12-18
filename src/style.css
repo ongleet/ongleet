@@ -1672,3 +1672,15 @@ button:focus-visible {
 .server-picker .dialog-actions {
   flex-wrap: wrap;
 }
+
+#web-status {
+  position: fixed;
+  inset: auto 50% 1rem auto;
+  transform: translateX(50%);
+  z-index: 9999;
+  padding: 0.75rem 1rem;
+  background: #19212c;
+  color: #fff;
+  box-shadow: 0 2px 14px #0005;
+  border-radius: 6px;
+}

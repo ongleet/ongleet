@@ -9,3 +9,5 @@ mod secrets;
 mod terminal;
 mod transport;
 mod watch;
+#[cfg(feature = "web")]
+pub(crate) mod web;
