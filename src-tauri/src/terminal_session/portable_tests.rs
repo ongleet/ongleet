@@ -4,13 +4,7 @@ use std::{collections::BTreeMap, time::Instant};
 fn channel() -> (Channel<Output>, mpsc::Receiver<Output>) {
     let (send, receive) = mpsc::channel();
     (
-        Channel::new(move |body| {
-            let tauri::ipc::InvokeResponseBody::Json(json) = body else {
-                panic!("Expected JSON")
-            };
-            let _ = send.send(serde_json::from_str(&json).unwrap());
-            Ok(())
-        }),
+        Channel::new(move |event| send.send(event).map_err(|e| e.to_string())),
         receive,
     )
 }

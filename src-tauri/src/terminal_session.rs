@@ -7,7 +7,16 @@ use std::{
     sync::{mpsc, Arc, Condvar, Mutex},
     time::Duration,
 };
-use tauri::ipc::Channel;
+
+pub struct Channel<T>(Box<dyn Fn(T) -> Result<(), String> + Send + Sync>);
+impl<T> Channel<T> {
+    pub fn new(send: impl Fn(T) -> Result<(), String> + Send + Sync + 'static) -> Self {
+        Self(Box::new(send))
+    }
+    fn send(&self, event: T) -> Result<(), String> {
+        (self.0)(event)
+    }
+}
 
 const CHUNK: usize = 16 * 1024;
 const REPLAY_LIMIT: usize = 4 * 1024 * 1024;

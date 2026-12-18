@@ -1,7 +1,7 @@
 use super::SessionRegistry;
 use crate::storage::{MetadataUpdate, RestartState};
+use crate::terminal_session::Channel;
 use crate::terminal_session::{Attachment, Launch, Output, Status, TerminalSession};
-use tauri::ipc::Channel;
 
 // Wrapper errors include missing Codex on PATH. Retain the existing intent to
 // run, so the next application startup can retry after the environment is fixed.

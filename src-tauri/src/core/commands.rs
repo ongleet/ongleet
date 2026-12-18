@@ -723,7 +723,9 @@ pub async fn sdk_pty_connect(
             rows,
             start_if_stopped,
         },
-        Some(output),
+        Some(crate::terminal_session::Channel::new(move |event| {
+            output.send(event).map_err(|e| e.to_string())
+        })),
     )
     .await
 }
@@ -733,7 +735,7 @@ async fn pty_operation(
     id: u64,
     attachment: String,
     request: PtyRequest,
-    output: Option<tauri::ipc::Channel<crate::terminal_session::Output>>,
+    output: Option<crate::terminal_session::Channel<crate::terminal_session::Output>>,
 ) -> Result<serde_json::Value, SdkError> {
     let registry = state.0.clone();
     tauri::async_runtime::spawn_blocking(move || -> Result<serde_json::Value, String> {

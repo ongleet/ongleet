@@ -3,7 +3,6 @@
 use super::*;
 use std::collections::BTreeMap;
 use std::time::Instant;
-use tauri::ipc::InvokeResponseBody;
 
 fn launch(script: &str) -> Launch {
     Launch {
@@ -18,13 +17,7 @@ fn launch(script: &str) -> Launch {
 
 fn channel() -> (Channel<Output>, mpsc::Receiver<Output>) {
     let (send, receive) = mpsc::channel();
-    let channel = Channel::new(move |body| {
-        let InvokeResponseBody::Json(json) = body else {
-            panic!("Expected JSON byte envelope")
-        };
-        let _ = send.send(serde_json::from_str(&json).unwrap());
-        Ok(())
-    });
+    let channel = Channel::new(move |event| send.send(event).map_err(|e| e.to_string()));
     (channel, receive)
 }
 

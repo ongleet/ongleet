@@ -1,5 +1,6 @@
 use super::*;
 use crate::application::lifecycle as cleanup;
+use crate::terminal_session::Channel;
 use crate::terminal_session::{Output, Status};
 use std::collections::BTreeMap;
 use std::{
@@ -10,8 +11,6 @@ use std::{
     },
     time::Duration,
 };
-use tauri::ipc::Channel;
-use tauri::ipc::InvokeResponseBody;
 
 struct Directory(std::path::PathBuf);
 impl Directory {
@@ -519,12 +518,7 @@ fn start_test(
 
 fn output() -> (Channel<Output>, mpsc::Receiver<Output>) {
     let (send, receive) = mpsc::channel();
-    let channel = Channel::new(move |body| {
-        if let InvokeResponseBody::Json(json) = body {
-            let _ = send.send(serde_json::from_str(&json).unwrap());
-        }
-        Ok(())
-    });
+    let channel = Channel::new(move |event| send.send(event).map_err(|e| e.to_string()));
     (channel, receive)
 }
 
