@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { invoke } from './backend';
+import { FileIcon } from './components/FileIcon';
+import { FolderIcon } from './components/FolderIcon';
 import { Checkbox } from './components/Checkbox';
 import { Button, Dialog, Input } from './components/Controls';
 import { t } from './i18n';
@@ -13,8 +15,72 @@ type Props = {
   finish: (path: string | null) => void;
 };
 
+function NewFolder({ folder, close }: { folder: string; close: (path?: string) => void }) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [name, setName] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const valid = name.trim() && name !== '.' && name !== '..' && !/[\\/]/.test(name);
+  useEffect(() => {
+    dialog.current?.showModal();
+  }, []);
+
+  async function create() {
+    if (!valid || busy) return;
+    setBusy(true);
+    try {
+      close(await invoke<string>('picker_create_folder', { folder, name }));
+    } catch (e) {
+      setError(String(e));
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Dialog
+      ref={dialog}
+      aria-label={t('New folder')}
+      onCancel={(event) => {
+        event.preventDefault();
+        event.stopPropagation();
+        if (!busy) close();
+      }}
+    >
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          void create();
+        }}
+      >
+        <h2>{t('New folder')}</h2>
+        <p className="muted">{folder}</p>
+        <Input
+          autoFocus
+          required
+          aria-label={t('Folder name')}
+          placeholder={t('Folder name')}
+          value={name}
+          disabled={busy}
+          onChange={(event) => {
+            setName(event.target.value);
+            setError('');
+          }}
+        />
+        {error && <p role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <Button type="button" disabled={busy} onClick={() => close()}>
+            {t('Cancel')}
+          </Button>
+          <Button disabled={!valid || busy}>{t('Create folder')}</Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
 function ServerPicker({ directory, initial, home, finish }: Props) {
   const dialog = useRef<HTMLDialogElement>(null);
+  const [creating, setCreating] = useState(false);
   const [path, setPath] = useState(initial);
   const [hidden, setHidden] = useState(false);
   const [listing, setListing] = useState<Listing>();
@@ -78,6 +144,9 @@ function ServerPicker({ directory, initial, home, finish }: Props) {
           >
             {t('Parent folder')}
           </Button>
+          <Button type="button" disabled={!current} onClick={() => setCreating(true)}>
+            + {t('New folder')}
+          </Button>
           <label className="checkbox-field">
             <Checkbox
               disabled={busy}
@@ -113,8 +182,8 @@ function ServerPicker({ directory, initial, home, finish }: Props) {
                 title={entry.path}
                 onClick={() => (entry.directory ? void browse(entry.path) : finish(entry.path))}
               >
+                {entry.directory ? <FolderIcon /> : <FileIcon />}
                 <bdi>{entry.name}</bdi>
-                {entry.directory && '/'}
               </Button>
             ))
           ) : (
@@ -150,6 +219,15 @@ function ServerPicker({ directory, initial, home, finish }: Props) {
           )}
         </div>
       </form>
+      {creating && listing && (
+        <NewFolder
+          folder={listing.folder}
+          close={(created) => {
+            setCreating(false);
+            if (created) void browse(created);
+          }}
+        />
+      )}
     </Dialog>
   );
 }

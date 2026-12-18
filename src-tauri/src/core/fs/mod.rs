@@ -49,6 +49,27 @@ pub fn list(
     list_filtered(folder, offset, order, show_hidden, query, false)
 }
 
+pub fn create_folder(folder: &str, name: &str) -> Result<String, String> {
+    let parent = Path::new(folder);
+    if !parent.is_absolute()
+        || folder.len() > 8192
+        || name.len() > 8192
+        || name.trim().is_empty()
+        || matches!(name, "." | "..")
+        || name.contains(['/', '\\', '\0'])
+        || Path::new(name).file_name() != Some(name.as_ref())
+    {
+        return Err("Invalid folder name or parent path".into());
+    }
+    let path = parent.join(name);
+    let text = path.to_str().ok_or("Folder path is not UTF-8")?;
+    if text.len() > 8192 {
+        return Err("Folder path exceeds 8192 bytes".into());
+    }
+    std::fs::create_dir(&path).map_err(|e| format!("Cannot create {name}: {e}"))?;
+    Ok(text.to_owned())
+}
+
 pub fn picker(
     folder: &str,
     offset: usize,
@@ -180,6 +201,33 @@ fn list_filtered(
 mod tests {
     use super::*;
     use std::os::unix::fs::{symlink, PermissionsExt};
+    #[test]
+    fn picker_creates_only_one_new_child() {
+        let root = std::env::temp_dir().join(format!("ongleet-mkdir-{}", std::process::id()));
+        std::fs::create_dir(&root).unwrap();
+        let parent = root.to_str().unwrap();
+        for name in [
+            "",
+            " ",
+            ".",
+            "..",
+            "../escape",
+            "/absolute",
+            "a/b",
+            "a\\b",
+            "null\0",
+            "a/",
+        ] {
+            assert!(create_folder(parent, name).is_err());
+        }
+        assert!(create_folder("relative", "child").is_err());
+        let child = create_folder(parent, "Projet été").unwrap();
+        assert_eq!(Path::new(&child), root.join("Projet été"));
+        assert!(Path::new(&child).is_dir());
+        assert!(create_folder(parent, "Projet été").is_err());
+        assert!(create_folder(&format!("{parent}/missing"), "child").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
     #[test]
     fn picker_filters_before_pagination() {
         let root = std::env::temp_dir().join(format!("ongleet-picker-{}", std::process::id()));

@@ -87,7 +87,8 @@ The protocol has no network listener or independent remote authentication.
 
 Through a forwarded socket, project, session and plugin pickers browse the
 server filesystem. Enter an absolute path or navigate from the server home
-folder. Selecting a file returns its server path without downloading it.
+folder. **New folder** creates and opens one subfolder in the current directory.
+Canceling the picker leaves the new folder on the server. Selecting a file returns its server path without downloading it.
 Opening server files in local applications remains unavailable. The editor, terminals, Git, plugin services, configuration
 and secrets use the server's environment. Clipboard and window geometry stay
 on the desktop.

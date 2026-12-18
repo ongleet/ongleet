@@ -613,6 +613,10 @@ pub async fn dispatch(
         }
         "shutdown" => result(shutdown(&app.registry, arg(&args, "confirmed")?).await),
         "application_status" => result(application_status(app.clone(), &app.registry)),
+        "picker_create_folder" => result(core::fs::create_folder(
+            &arg::<String>(&args, "folder")?,
+            &arg::<String>(&args, "name")?,
+        )),
         "picker_list" => result(core::fs::picker(
             &arg::<String>(&args, "folder")?,
             arg(&args, "offset")?,

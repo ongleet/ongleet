@@ -1617,6 +1617,7 @@ button:focus-visible {
 }
 .server-picker form {
   grid-template-columns: minmax(0, 1fr);
+  overflow-wrap: anywhere;
 }
 .server-picker-row {
   display: flex;
@@ -1637,11 +1638,22 @@ button:focus-visible {
   overflow-wrap: anywhere;
 }
 .server-picker-list button {
-  display: block;
+  display: flex;
+  align-items: center;
+  gap: 9px;
   width: 100%;
+  padding: 6px 8px;
   text-align: left;
-  border-color: transparent;
+  background: transparent;
+  border: none;
+}
+.server-picker-list bdi {
+  min-width: 0;
   white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.server-picker-list button:focus-visible {
+  background: var(--hover);
 }
 .server-picker .dialog-actions {
   flex-wrap: wrap;
