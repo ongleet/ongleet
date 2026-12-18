@@ -85,7 +85,12 @@ const term = {
   onSelectionChange: subscribe,
   onScroll: subscribe,
 };
-const rendering = prepareTerminalRendering(term, () => visible);
+let replaying = false;
+const rendering = prepareTerminalRendering(
+  term,
+  () => visible,
+  () => replaying,
+);
 try {
   term.startRenderLoop();
   rendering.opened();
@@ -166,6 +171,33 @@ try {
   assert.equal(timers.size, 1, 'Bulk output keeps its normal refresh interval');
   term.write(new TextEncoder().encode('x'));
   assert.equal(timers.size, 1, 'Bulk output clears the echo window');
+  const beforeReplay = paints;
+  replaying = true;
+  advance(100);
+  flush();
+  for (let i = 0; i < 400; i++) {
+    term.write(new TextEncoder().encode('restoring ' + i + '\r\n'));
+    renderer.render(buffer, true, 0, term);
+    advance(40);
+    flush();
+  }
+  assert.equal(paints, beforeReplay, 'No intermediate replay frames');
+  assert.equal(frames.size, 0);
+  assert.equal(timers.size, 0);
+  replaying = false;
+  rows = 0;
+  rendering.invalidate(true);
+  flush();
+  assert.equal(paints, beforeReplay + 1);
+  assert.equal(rows, 24, 'Replay completion must redraw the entire viewport');
+  assert.match(
+    buffer
+      .getLine(22)
+      .map((c) => String.fromCodePoint(c.codepoint || 32))
+      .join(''),
+    /restoring 399/,
+  );
+  term.write(new TextEncoder().encode('live'));
   rendering.dispose();
   assert.equal(frames.size, 0, 'Disposal cancels pending drawing');
   assert.equal(listeners.size, 0);

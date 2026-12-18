@@ -4,7 +4,14 @@ import { suppressHiddenRendering } from './render-visibility.ts';
 // Compatibility boundary for pinned ghostty-web 0.4.0. Upstream has no API to
 // disable its perpetual frame loop. Replace it before open(), retaining its
 // own finite scroll/scrollbar animations and synchronous VT parsing.
-export function prepareTerminalRendering(term: Terminal, visible: () => boolean) {
+export function prepareTerminalRendering(
+  term: Terminal,
+  isVisible: () => boolean,
+  replaying: () => boolean = () => false,
+) {
+  // Parse and acknowledge history even when no frame may be presented.
+  // This guard also covers direct Ghostty renders from resize and scroll.
+  const visible = () => isVisible() && !replaying();
   const internals = term as unknown as {
     startRenderLoop(): void;
     lastCursorY: number;

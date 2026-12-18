@@ -95,6 +95,17 @@ impl Flow {
         if self.incomplete {
             return;
         }
+        // Preserve the live stream, but avoid one network acknowledgement
+        // per historical keystroke. A resize always starts a new run.
+        if let (Some(Record::Data(tail)), Record::Data(bytes)) = (self.journal.last_mut(), &record)
+        {
+            if tail.len() + bytes.len() <= CHUNK && self.journal_bytes + bytes.len() <= REPLAY_LIMIT
+            {
+                tail.extend_from_slice(bytes);
+                self.journal_bytes += bytes.len();
+                return;
+            }
+        }
         if self.journal_bytes + record.cost() > REPLAY_LIMIT {
             self.journal.clear();
             self.journal_bytes = 0;

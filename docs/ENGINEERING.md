@@ -24,7 +24,11 @@ readers. Pending operations drain before a new client can attach.
 
 While detached, PTYs keep recording bytes and sizes without waiting for ACKs.
 Reattachment restores normal backpressure and replays through Ghostty with
-input replies suppressed. CLI screen operations require a connected client.
+input replies suppressed. Adjacent journal writes share a record up to
+16 KiB, preserving every resize boundary and the 4 MiB budget. Ghostty parses
+and acknowledges these records without painting. The ready event schedules
+a full redraw for the visible viewport. Hidden views redraw on return.
+Detached CLI screen operations require the native VT worker.
 In managed mode, only unexpected connection loss starts the 120-second grace period. A WebView
 reload resets attachments on the existing connection. Confirmed Quit performs
 cleanup immediately. A managed server awaiting its first client exits after 20 seconds.

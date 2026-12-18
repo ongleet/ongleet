@@ -170,6 +170,30 @@ fn reload_replays_acknowledged_output_after_process_exit() {
 }
 
 #[test]
+fn journal_batches_short_writes_without_crossing_resizes_or_transport_limits() {
+    let mut flow = Flow::default();
+    for byte in "é\x1b[2J".as_bytes().iter().cycle().take(CHUNK + 1) {
+        flow.record(Record::Data(vec![*byte]));
+    }
+    flow.record(Record::Size(100, 25));
+    flow.record(Record::Data(vec![1]));
+    flow.record(Record::Data(vec![2]));
+    let [Record::Data(first), Record::Data(last), Record::Size(100, 25), Record::Data(after)] =
+        flow.journal.as_slice()
+    else {
+        panic!("unexpected journal layout")
+    };
+    assert_eq!(first.len(), CHUNK);
+    let expected: Vec<_> = "é\x1b[2J".bytes().cycle().take(CHUNK + 1).collect();
+    assert_eq!([first.as_slice(), last.as_slice()].concat(), expected);
+    assert_eq!(after, &[1, 2]);
+    assert_eq!(
+        flow.journal_bytes,
+        flow.journal.iter().map(Record::cost).sum::<usize>()
+    );
+}
+
+#[test]
 fn replay_budget_discards_incomplete_history_instead_of_replaying_partial_vt() {
     let mut flow = Flow::default();
     for _ in 0..(REPLAY_LIMIT / CHUNK + 2) {

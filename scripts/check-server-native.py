@@ -182,7 +182,7 @@ def benchmark(browser, directory, cli, native_vt, rtt, predictive=False):
         print("PASS: provisional text excluded from CLI, mismatch removed and no-echo protected")
 
 
-def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, predictive):
+def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, predictive, fragmented):
     server = binaries / "ongleet-server"
     gui = binaries / "ongleet-gui"
     env = profile(directory / "workspace")
@@ -276,6 +276,16 @@ time.sleep(60)
 """)
         actions.write_text(actions.read_text().split("      args:")[0] +
                            "      args: ['-c', 'exec python3 echo.py']\n")
+    elif fragmented:
+        (directory / "fragments.py").write_text("""
+import time
+for i in range(400):
+    print("line", i, flush=True)
+    time.sleep(.005)
+""")
+        actions.write_text(actions.read_text().split("yes ")[0] +
+                           "while [ ! -f detached ]; do sleep 0.05; done; python3 fragments.py; "
+                           "echo headless-ready; read word; echo \"$word\" > received; exec sleep 600']\n")
     elif native_vt:
         # Require an actual DSR reply while the desktop is absent.
         (directory / "query.py").write_text(r"""
@@ -322,7 +332,10 @@ finally:
         state = cli("tab", "state", str(tab))["state"]["data"]
         assert "headless-ready" in "\n".join(state["lines"])
         assert state["totalLines"] <= state["rows"] + 2000
-        print(f"Detached PTY through CLI {100/(time.monotonic()-started):.1f} MiB/s")
+        if fragmented:
+            assert "line 399" in str(state["lines"])
+        else:
+            print(f"Detached PTY through CLI {100/(time.monotonic()-started):.1f} MiB/s")
     reconnect = time.monotonic()
     attach()
     wait(lambda: browser.js("return !!document.querySelector('canvas')"), "reattached terminal")
@@ -340,11 +353,13 @@ finally:
                                 env=env, capture_output=True, text=True)
         return result.returncode == 0 and "headless-ready" in result.stdout
     wait(restored, "replayed terminal marker", timeout=30)
+    wait(lambda: browser.js("""return !!document.querySelector('.tab-terminal[aria-busy="false"] canvas')"""),
+         "restored WebView", timeout=30)
     restored_at = time.monotonic()
     browser.keys("orderedkeyboardburst1234567890\n")
     received = directory / "received"
     wait(lambda: received.exists() and received.read_text().strip() == "orderedkeyboardburst1234567890", "ordered PTY input")
-    print(f"Reconnect through CLI marker {(restored_at - reconnect)*1000:.1f} ms, "
+    print(f"Reconnect through CLI marker and WebView {(restored_at - reconnect)*1000:.1f} ms, "
           f"keyboard burst through PTY file {(time.monotonic()-restored_at)*1000:.1f} ms")
     if forwarded:
         assert not (Path(desktop["XDG_DATA_HOME"]) / "ongleet/workspaces.sqlite3").exists()
@@ -357,6 +372,7 @@ finally:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fragmented", action="store_true", help="Replay 400 small PTY writes instead of 100 MiB")
     parser.add_argument("--predictive", action="store_true")
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--rtt", type=int, choices=[20, 50, 100, 200], default=0)
@@ -364,10 +380,12 @@ if __name__ == "__main__":
     parser.add_argument("--ssh", action="store_true")
     parser.add_argument("--bin", type=Path, default=Path("src-tauri/target/release"))
     args = parser.parse_args()
+    if args.fragmented and (not args.native_vt or args.compare or args.predictive):
+        parser.error("--fragmented requires --native-vt without benchmarking input")
     processes = []
     with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
         try:
-            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare or args.predictive, args.predictive)
+            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare or args.predictive, args.predictive, args.fragmented)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

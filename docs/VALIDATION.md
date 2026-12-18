@@ -1024,3 +1024,15 @@ line, then confirms all edits in one redraw. Passed at 100 and 200 ms RTT.
 With navigation also pipelined, the Bash trial appended two replacement
 letters, moved left eight times and issued six forward Deletes. The final
 line matched and the last three Deletes were previewed after observation.
+
+### Reattachment with fragmented output (Linux, 2026-12-18)
+
+Run `xvfb-run -a python3 scripts/check-server-native.py --native-vt --fragmented --rtt 100`.
+The PTY writes 400 lines at 5 ms intervals while detached. With 100 ms
+simulated RTT, reconnecting from desktop launch through the CLI marker and
+WebView readiness took 7,043 ms before journal batching and 1,847 ms after
+in individual trials. The separate `--native-vt --ssh` test recovered the
+same process after 100 MiB of detached output and accepted new input.
+The pinned renderer test verifies no intermediate paints across 400 writes
+and a complete redraw on release. These checks do not time the compositor
+or establish performance on OVH, Windows or macOS.

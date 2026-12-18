@@ -95,7 +95,10 @@ on the desktop.
 
 Closing Tauri saves pending edits and disconnects from a standalone server.
 The server continues reading PTYs indefinitely, with the same 4 MiB replay
-budget per terminal. If a tunnel breaks, restore it and reopen the desktop.
+budget per terminal. Reopening the desktop restores the screen in the
+background and displays it in one update. The desktop does not send old
+keystrokes to the running process. If a tunnel breaks, restore it and reopen
+the desktop.
 A managed server retains the usual confirmation and two-minute crash grace
 period. No login service is installed in either mode.
 

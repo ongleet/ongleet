@@ -152,7 +152,11 @@ export class TerminalFrontend {
     );
     const fit = new FitAddon();
     term.loadAddon(fit);
-    this.rendering = prepareTerminalRendering(term, () => this.visible && !document.hidden);
+    this.rendering = prepareTerminalRendering(
+      term,
+      () => this.visible && !document.hidden,
+      () => this.replaying,
+    );
     term.open(this.host);
     this.rendering.opened();
     this.privateInput = false;
@@ -431,6 +435,8 @@ export class TerminalFrontend {
           reportCodexReady();
           this.history?.changed();
           fitVisible();
+          // A single full frame includes all replayed writes and resizes.
+          this.rendering?.invalidate(true);
           await this.sdk.pty.acknowledge(id, event.seq);
           finishReplay();
         } else if (event.type === 'exit') {
@@ -469,6 +475,7 @@ export class TerminalFrontend {
       )
       .then((connection) => {
         if (this.disposed || this.term !== term) return undefined;
+        this.replaying = connection?.replay ?? false;
         if (history) {
           // Render saved text as text: never replay control sequences from disk.
           const safe = compactTerminalHistory(
@@ -483,7 +490,6 @@ export class TerminalFrontend {
           }
         }
         if (!connection) return undefined;
-        this.replaying = connection.replay;
         if (connection.replay) term.resize(connection.cols, connection.rows);
         // Publish the ID before waiting output handlers resume.
         this.id = connection.id;
@@ -678,6 +684,7 @@ export class TerminalFrontend {
   }
 
   private disposeEmulator() {
+    this.replaying = false;
     this.resetEcho();
     this.echo = undefined;
     this.inputQueue?.dispose();
