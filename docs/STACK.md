@@ -6,10 +6,12 @@ terminal engine or daemon.
 
 ## Runtime boundaries
 
-The same executable runs in two modes. Tauri owns the window, native desktop
+The default desktop executable runs in two modes. Tauri owns the window, native desktop
 interactions and Ghostty WebView. The automatically launched `--server` mode
 skips WebView initialization and serves a single desktop client per data directory.
 It owns SQLite, the registry, PTYs, watchdog and the public CLI endpoint.
+The [standalone build](SERVER.md) runs the same server without compiling the
+desktop dependencies. It stays in the foreground across client disconnections.
 Both protocols use user-private Unix sockets on Linux and macOS and named pipes
 on Windows. No TCP listener, login service or separate installation is required.
 

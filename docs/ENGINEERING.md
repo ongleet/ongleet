@@ -25,9 +25,16 @@ readers. Pending operations drain before a new client can attach.
 While detached, PTYs keep recording bytes and sizes without waiting for ACKs.
 Reattachment restores normal backpressure and replays through Ghostty with
 input replies suppressed. CLI screen operations require a connected client.
-Only unexpected connection loss starts the 120-second grace period. A WebView
+In managed mode, only unexpected connection loss starts the 120-second grace period. A WebView
 reload resets attachments on the existing connection. Confirmed Quit performs
-cleanup immediately. A server awaiting its first client exits after 20 seconds.
+cleanup immediately. A managed server awaiting its first client exits after 20 seconds.
+
+The [standalone server](SERVER.md) has no client expiry timer. Its desktop
+Quit action disconnects the client. CLI Quit and termination signals stop
+the host. Keep Tauri commands in the desktop feature. Verify the separate
+build with `--no-default-features --features server` because Cargo features
+are additive. The desktop endpoint accepts explicit attachment only in
+standalone mode. SSH forwarding preserves OS peer checks at each local hop.
 
 ## Workspace and runtime ownership
 

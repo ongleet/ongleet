@@ -4,6 +4,25 @@ The terminal compatibility gate remains open. Builds and engine tests do not
 certify WebKitGTK behavior. Record skipped checks and unavailable desktop access
 as limitations, never passes. One passing check does not complete a stage.
 
+## Standalone server checks (2026-12-18)
+
+Build the release GUI with bundled assets and the [headless binaries](SERVER.md).
+Run these commands from the repository root.
+
+```sh
+mise exec -- cargo test --manifest-path src-tauri/Cargo.toml --no-default-features --features server
+xvfb-run -a python3 scripts/check-server-native.py
+xvfb-run -a python3 scripts/check-server-native.py --ssh
+```
+
+Linux checks passed for exclusive ownership, second-instance activation,
+client detach, same-PID PTY recovery, CLI shutdown and failed connections
+without fallback. The SSH fixture uses ephemeral keys, an unprivileged
+OpenSSH server on standard input and output, and a forced socat relay.
+It requires OpenSSH, socat, Xvfb and WebKitWebDriver. The test server
+denied direct stream-local forwarding. Native OpenSSH `-L` forwarding and
+a physical two-machine deployment remain unverified.
+
 ## Local server checks (2026-12-18)
 
 On Linux with a bundled frontend, run the following variants on private X11.

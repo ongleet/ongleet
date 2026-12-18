@@ -146,7 +146,10 @@ The desktop uses WebKitGTK rather than shipping Electron. There is no tmux layer
 or persistent daemon. Installed builds bundle their frontend and terminal assets,
 with no Node or Vite runtime requirement.
 
-Ongleet starts its local server automatically. If the desktop client crashes,
+For a persistent workspace, use the [standalone server](docs/SERVER.md).
+The same desktop can connect locally or through an existing SSH tunnel.
+
+By default, Ongleet starts its local server automatically. If the desktop client crashes,
 reopen Ongleet within two minutes to reconnect to the same processes. The server
 continues reading output during that interval. If a terminal exceeds its 4 MiB
 replay budget, Ongleet warns that the previous screen is unavailable and shows

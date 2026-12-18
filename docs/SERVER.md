@@ -1,0 +1,98 @@
+# Standalone Ongleet server
+
+The standard desktop package still starts and stops its own local server.
+Use the separate foreground executable to keep terminals alive between desktop
+sessions, or to run the workspace on a Linux host without a graphical session.
+Use matching client and server builds. One desktop can attach at a time.
+
+## Build and run
+
+From the repository root, build the server and its CLI companions with Rust
+and the native build toolchain. The build reads the bundled plugin manifests
+from the checkout. It needs no Node, Tauri, GTK or WebKit installation.
+
+```sh
+mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --release --locked \
+  --no-default-features --features server \
+  --bin ongleet-server --bin ongleet --bin ong-codex --bin ong-claude
+cd src-tauri/target/release
+tar -czf ongleet-server-linux-x86_64.tar.gz ongleet-server ongleet ong-codex ong-claude
+```
+
+Copy the archive to a compatible Linux x86-64 host. Extract the four binaries
+together. Run as the workspace user in a session with a private runtime
+directory and delegated systemd cgroup v2. The existing Linux watchdog and
+PTY confinement requirements still apply. Plugin credentials require an
+unlocked Secret Service on the server. An unavailable keyring leaves legacy
+credentials untouched.
+
+```sh
+tar -xzf ongleet-server-linux-x86_64.tar.gz
+./ongleet-server
+```
+
+The foreground process prints its private socket address. Keep that process
+running independently of the desktop and any temporary tunnel. From a second
+shell on the server, use `./ongleet-server --print-socket` to print the expected
+address without starting a second instance. Run `./ongleet app status` to
+check the live server and `./ongleet app quit --confirm` to stop it and its PTYs.
+The CLI always targets the workspace on the machine where the CLI runs.
+
+## Choose a desktop connection
+
+Set `server` in the desktop's `client.yaml` in the Ongleet configuration directory.
+On Linux this defaults to `~/.config/ongleet/client.yaml`. Restart Tauri to
+apply changes. The `ONGLEET_SERVER` environment variable overrides the file.
+
+| Value | Behavior |
+| --- | --- |
+| `auto` or no configuration file | Reuse the local instance or launch a managed server. |
+| `local` | Require an already running standalone server for the same local data directory. |
+| Absolute Unix socket path | Connect to an existing forwarded socket on Linux or macOS. |
+
+For a local standalone server, the entire file can be one line.
+
+```yaml
+server: local
+```
+
+For a remote host, use the local end of your existing SSH tunnel.
+
+```yaml
+server: /run/user/1000/ongleet-remote.sock
+```
+
+Replace the example path with the actual local socket. Use a private directory
+owned by the desktop user. The tunnel must forward a Unix socket to the
+desktop endpoint printed by the server, separate from the public CLI endpoint.
+For example, where OpenSSH permits Unix socket forwarding, run this on Linux
+in a separate shell with a fresh local socket name.
+
+```sh
+remote_socket=$(ssh my-host '~/bin/ongleet-server --print-socket') &&
+ssh -N -o ExitOnForwardFailure=yes \
+  -L "$XDG_RUNTIME_DIR/ongleet-remote.sock:$remote_socket" my-host
+```
+
+Adjust the remote binary location and host alias. For a one-off client launch
+in another shell, run `ONGLEET_SERVER="$XDG_RUNTIME_DIR/ongleet-remote.sock" ongleet-gui`.
+An explicit connection failure exits without launching a local workspace.
+
+## Ownership and trust
+
+Only connect to a trusted account and trusted plugins. The desktop runs code
+from the server's installed plugin catalog. SSH authenticates the remote host
+and account. Ongleet checks the local OS peer at each end of the tunnel.
+The protocol has no network listener or independent remote authentication.
+
+Enter paths on the server when creating projects and sessions. The local
+file picker and local opening of server files are unavailable through a
+forwarded socket. The editor, terminals, Git, plugin services, configuration
+and secrets use the server's environment. Clipboard and window geometry stay
+on the desktop.
+
+Closing Tauri saves pending edits and disconnects from a standalone server.
+The server continues reading PTYs indefinitely, with the same 4 MiB replay
+budget per terminal. If a tunnel breaks, restore it and reopen the desktop.
+A managed server retains the usual confirmation and two-minute crash grace
+period. No login service is installed in either mode.
