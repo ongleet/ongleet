@@ -17,6 +17,7 @@ impl Macos {
     }
 }
 pub(super) mod containment;
+#[cfg(feature = "desktop")]
 mod desktop;
 mod files;
 mod paths;
@@ -31,4 +32,5 @@ mod events;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "desktop")]
 mod clipboard;

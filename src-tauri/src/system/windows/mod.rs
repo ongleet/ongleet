@@ -1,5 +1,6 @@
 //! Windows mechanisms. Jobs and native handles never cross the service boundary.
 use std::sync::{Arc, Mutex};
+#[cfg(feature = "desktop")]
 mod desktop;
 mod files;
 mod native;

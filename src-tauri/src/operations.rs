@@ -402,6 +402,7 @@ async fn shutdown(state: &AppRegistry, confirmed: bool) -> Result<(), String> {
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct ApplicationStatus {
+    standalone: bool,
     running_terminals: usize,
     visible: bool,
 }
@@ -418,6 +419,7 @@ fn application_status(
         }
     }
     Ok(ApplicationStatus {
+        standalone: app.mode == server::Mode::Standalone,
         running_terminals,
         visible: app.connected(),
     })
@@ -458,6 +460,10 @@ pub async fn dispatch(
         "reload" => {
             app.disconnect_view();
             Ok(Value::Null)
+        }
+        "quit" if app.mode == server::Mode::Standalone => Ok(Value::Null),
+        "shutdown" if app.mode == server::Mode::Standalone => {
+            Err(json!("Stop a standalone server from its CLI"))
         }
         "quit" => result(shutdown(&app.registry, arg(&args, "confirmed")?).await),
         "installed_plugins" => result(installed_plugins(&app.registry)),

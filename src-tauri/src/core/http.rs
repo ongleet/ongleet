@@ -109,7 +109,7 @@ mod tests {
     }
     #[test]
     fn rejects_insecure_urls_and_oversized_requests_before_network_io() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             for url in [
                 "http://example.com",
                 "file:///tmp/x",
@@ -130,7 +130,7 @@ mod tests {
     }
     #[test]
     fn response_limit_applies_with_and_without_content_length() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             for length_header in [true, false] {
                 for size in [524_288, 524_289] {
                     let mut response = http::Response::builder().status(200);
@@ -150,7 +150,7 @@ mod tests {
     }
     #[test]
     fn cancellation_drops_pending_transport() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let job = Arc::new(crate::plugins::Job::default());
             job.cancel.store(true, Ordering::Release);
             let result = execute(&request("https://192.0.2.1", None), job).await;

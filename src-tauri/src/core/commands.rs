@@ -326,8 +326,7 @@ pub async fn sdk_request(
                 .to_string()
                 .into());
         }
-        let uri = system.desktop.file_uri(std::path::Path::new(&path));
-        return Ok(serde_json::Value::String(uri));
+        return Ok(serde_json::Value::String(path.clone()));
     }
     let settings_changed = matches!(
         &request,

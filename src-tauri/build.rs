@@ -22,5 +22,6 @@ fn main() {
         generated,
     )
     .expect("manifest registry");
+    #[cfg(feature = "desktop")]
     tauri_build::build()
 }

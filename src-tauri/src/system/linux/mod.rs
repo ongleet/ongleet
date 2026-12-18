@@ -1,5 +1,6 @@
 pub(super) struct Linux;
 pub(super) mod containment;
+#[cfg(feature = "desktop")]
 mod desktop;
 mod files;
 mod paths;

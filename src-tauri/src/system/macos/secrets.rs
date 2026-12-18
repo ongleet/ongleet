@@ -283,7 +283,7 @@ mod tests {
             ("plugin".into(), plugin.clone()),
             ("key".into(), "account".into()),
         ]);
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             native.ensure_available().await.unwrap();
             native.create(&attrs, b"first", false).await.unwrap();
             let found = native

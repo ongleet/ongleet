@@ -110,6 +110,7 @@ pub struct SystemServices {
     pub processes: Arc<dyn ProcessService>,
     pub secrets: Arc<dyn SecretStore>,
     pub files: Arc<dyn SystemFiles>,
+    #[cfg(feature = "desktop")]
     pub desktop: Arc<dyn DesktopService>,
     pub paths: Arc<dyn SystemPaths>,
     pub terminal: Arc<dyn TerminalService>,
@@ -124,6 +125,7 @@ pub fn services() -> SystemServices {
     #[cfg(target_os = "windows")]
     let native = Arc::new(windows::Windows::new());
     SystemServices {
+        #[cfg(feature = "desktop")]
         desktop: native.clone(),
         secrets: native.clone(),
         processes: native.clone(),
@@ -154,6 +156,16 @@ pub(crate) use linux::containment::watchdog_pid;
 #[derive(Clone)]
 pub struct ControlEndpoint(Arc<dyn std::any::Any + Send + Sync>);
 
+impl ControlEndpoint {
+    #[cfg(feature = "server")]
+    pub fn address(&self) -> Result<&str, String> {
+        self.0
+            .downcast_ref::<PathBuf>()
+            .and_then(|path| path.to_str())
+            .or_else(|| self.0.downcast_ref::<String>().map(String::as_str))
+            .ok_or_else(|| "Endpoint has no UTF-8 address".into())
+    }
+}
 pub trait ControlConnection: io::Read + io::Write + Send {
     fn writer(&self) -> io::Result<Box<dyn ControlConnection>>;
     fn allow_idle(&self) -> io::Result<()>;
@@ -303,6 +315,7 @@ pub struct PlatformCapabilities {
     pub command_shortcuts: bool,
     pub primary_selection: &'static str,
 }
+#[cfg(feature = "desktop")]
 pub trait DesktopService: Send + Sync {
     fn configure_builder(&self, builder: tauri::Builder<tauri::Wry>) -> tauri::Builder<tauri::Wry> {
         builder

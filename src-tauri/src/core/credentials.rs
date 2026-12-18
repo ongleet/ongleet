@@ -144,7 +144,7 @@ mod tests {
         assert!(std::env::var("DBUS_SESSION_BUS_ADDRESS")
             .unwrap()
             .contains("/tmp/"));
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             execute("fixture-a", "account", Operation::Set("first".into()))
                 .await
                 .unwrap();
@@ -206,7 +206,7 @@ mod migration_tests {
             .unwrap()
             .contains("/tmp/"));
         assert!(std::env::var("XDG_DATA_HOME").unwrap().starts_with("/tmp/"));
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let service = SecretService::connect(EncryptionType::Dh).await.unwrap();
             let collection = service.get_default_collection().await.unwrap();
             let attrs = HashMap::from([
@@ -391,7 +391,7 @@ mod policy_tests {
     }
     #[test]
     fn migration_preflights_every_record_before_copying_or_deleting() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = MemoryStore::default();
             store.insert("devcenter", "first", b"first legacy");
             store.insert("devcenter", "second", b"second legacy");
@@ -409,7 +409,7 @@ mod policy_tests {
     }
     #[test]
     fn locked_migration_retains_legacy_and_delete_does_not_read_secret_bytes() {
-        tauri::async_runtime::block_on(async {
+        tokio::runtime::Runtime::new().unwrap().block_on(async {
             let store = MemoryStore::default();
             store.insert("devcenter", "account", b"legacy");
             store.locked.store(true, Ordering::Release);

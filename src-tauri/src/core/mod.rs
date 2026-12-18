@@ -1,5 +1,6 @@
 pub mod commands;
 pub mod credentials;
+#[cfg(feature = "desktop")]
 pub mod desktop;
 pub mod environment;
 pub mod fs;

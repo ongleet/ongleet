@@ -1,5 +1,6 @@
 //! Desktop bridge. Only this process owns the WebView and its channels.
 use super::*;
+use crate::core::desktop as desktop_input;
 use serde_json::Value;
 use std::{
     collections::HashMap,
@@ -7,7 +8,7 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use tauri::ipc::Channel;
+use tauri::{ipc::Channel, Emitter, Manager};
 use tokio::sync::Semaphore;
 use wire::{Frame, Stream, VERSION};
 
@@ -298,8 +299,12 @@ async fn forward(
     .map_err(|e| e.to_string())??;
     drop(slot);
     if open {
-        desktop_input::open_terminal_link(app, value.as_str().ok_or("Invalid link")?.into())
-            .await?;
+        let path = value.as_str().ok_or("Invalid file path")?;
+        let uri = app
+            .state::<system::SystemServices>()
+            .desktop
+            .file_uri(std::path::Path::new(path));
+        desktop_input::open_terminal_link(app, uri).await?;
         return Ok(Value::Null);
     }
     Ok(value)

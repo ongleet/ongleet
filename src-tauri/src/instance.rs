@@ -14,6 +14,7 @@ use std::{
     time::Duration,
 };
 
+#[cfg(feature = "desktop")]
 pub fn show(
     transport: &dyn crate::system::ControlTransport,
     path: &crate::system::ControlEndpoint,
@@ -32,6 +33,7 @@ pub fn show(
 
 /// Return the shell prompt while the explicitly launched desktop app runs.
 /// Development builds and --foreground bypass this path in the caller.
+#[cfg(feature = "desktop")]
 pub fn detach_terminal_launch(
     system: &crate::system::SystemServices,
     socket: &crate::system::ControlEndpoint,

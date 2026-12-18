@@ -1036,8 +1036,10 @@ function App() {
     setError('');
     try {
       if (!(await allowEditorClose([...fileEditors.keys()], confirm))) return;
-      const status = await invoke<{ runningTerminals: number }>('application_status');
-      const confirmed = status.runningTerminals > 0;
+      const status = await invoke<{ runningTerminals: number; standalone: boolean }>(
+        'application_status',
+      );
+      const confirmed = !status.standalone && status.runningTerminals > 0;
       if (
         confirmed &&
         !(await confirm(

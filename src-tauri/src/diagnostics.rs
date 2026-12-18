@@ -9,10 +9,12 @@ use std::{
     },
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
+#[cfg(feature = "desktop")]
 use tauri::Manager;
 
 const LIMIT: u64 = 4 * 1024 * 1024;
 static ENABLED: OnceLock<AtomicBool> = OnceLock::new();
+#[cfg(feature = "desktop")]
 static INSTALLED: AtomicBool = AtomicBool::new(false);
 static LOG: OnceLock<Mutex<Log>> = OnceLock::new();
 struct Log {
@@ -115,6 +117,7 @@ impl Log {
     }
 }
 
+#[cfg(feature = "desktop")]
 pub fn install(app: &tauri::AppHandle) -> tauri::Result<()> {
     if !enabled() || INSTALLED.load(Ordering::Relaxed) {
         return Ok(());
@@ -229,6 +232,7 @@ mod tests {
     }
 }
 
+#[cfg(feature = "desktop")]
 fn record_native(event: crate::system::NativeDiagnostic) {
     if !enabled() {
         return;
@@ -250,12 +254,14 @@ fn record_native(event: crate::system::NativeDiagnostic) {
     }
 }
 
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub fn diagnostics_enabled() -> bool {
     enabled()
 }
 
 /// Runs on the UI thread, installing native hooks once and preserving existing logs.
+#[cfg(feature = "desktop")]
 #[tauri::command]
 pub fn set_diagnostics(app: tauri::AppHandle, value: bool) -> Result<bool, String> {
     use tauri::Emitter;
