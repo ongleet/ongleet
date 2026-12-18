@@ -5,11 +5,11 @@ Assessment dated 2026-12-18. This is a proposal. Ongleet currently requires its 
 ## Recommendation
 
 Build a second host for the existing React interface and Rust application services.
-Start with one trusted user controlling one Linux machine from Firefox. Run the
-host explicitly in the foreground on that machine and reach it through SSH port
-forwarding. No desktop session should be required on the machine. Keep desktop
-behavior unchanged. An always-on daemon would require revisiting the project's
-current scope.
+Start with one trusted user controlling one Linux machine from Firefox. Run
+the web host as a single user service on that machine and reach it through SSH
+port forwarding. The same Rust process serves the UI, owns the workspace and
+keeps PTYs alive. Keep the existing watchdog for containment. Desktop installs
+continue to run independently without a service.
 
 The browser displays Ongleet. Shells, project paths, files, Git, gh, agent
 executables and SQLite all belong to the remote account. The host must stay alive
@@ -17,6 +17,26 @@ when the browser disconnects, including when the SSH tunnel closes. Launch it
 independently of the tunnel. Stopping the host still cleans up contained processes.
 Restarting a command creates a new process. Multiple users, shared editing and
 a gateway controlling a fleet are separate projects.
+
+## Why one service
+
+The original desktop design kept terminals active by hiding the window
+(`34ed956`). The hidden WebView continued consuming output. A later change
+added a two-minute timeout (`01c7f9a`), then closing the window became an
+immediate confirmed shutdown (`583630d`). The maintainer wanted to avoid
+managing an extra server. The web edition already needs a server, so it can
+own terminal lifetime without introducing a separate terminal service.
+
+Run the foreground binary under a systemd user unit with cgroup delegation.
+Verify that the user manager survives the last logout on the target host
+(for example, with lingering enabled). Test closing Firefox and ending the
+last SSH session for longer than two minutes, then reconnect and check that
+the shell PID and running job are unchanged. No client-count timeout applies.
+
+This design couples PTY lifetime to web host upgrades and failures. Schedule
+restarts around active jobs. Consider a separate PTY owner only if jobs must
+survive web host restarts. A service alone cannot replace the hidden WebView's
+output processing, so the disconnected-reader work below remains necessary.
 
 ## Reuse and required changes
 
