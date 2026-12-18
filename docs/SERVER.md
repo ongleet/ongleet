@@ -98,3 +98,15 @@ The server continues reading PTYs indefinitely, with the same 4 MiB replay
 budget per terminal. If a tunnel breaks, restore it and reopen the desktop.
 A managed server retains the usual confirmation and two-minute crash grace
 period. No login service is installed in either mode.
+
+## Experimental Linux native VT build
+
+Build with `mise exec zig@0.17.1 -- cargo build --locked --release --manifest-path src-tauri/Cargo.toml --no-default-features --features server,native-vt`.
+This optional feature links libghostty-vt statically. The Rust bindings
+(ghostty-vt and ghostty-vt-sys 0.9.0, Apache-2.0) pin Ghostty vt-1.0.1
+(MIT, 108cacb17ed8990840cd14abfce43d8ed8503ca1). Their GHOSTTY.lock
+checks SHA-256 for the source and dependency archives. For offline builds,
+cache Cargo dependencies and set GHOSTTY_RELEASE_DIR to a directory with
+libghostty-vt-1.0.1.tar.gz and libghostty-vt-1.0.1-deps.tar.gz from
+https://release.files.ghostty.org/libghostty-vt/1.0.1/ . No runtime download
+is required. Preserve the notices in licenses/ghostty when distributing.

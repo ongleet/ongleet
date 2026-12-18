@@ -1,3 +1,5 @@
+#[cfg(feature = "native-vt")]
+mod native;
 pub mod program_status;
 pub mod watch;
 use crate::system::{Cancellation, TerminalControl, TerminalService};
