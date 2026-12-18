@@ -18,7 +18,7 @@ fn actions(
     let group = registry.session_project(session_id)?;
     actions::load_project_with_catalog(
         &registry.plugins,
-        &services,
+        services,
         &services.paths.config_directory()?,
         group,
     )
@@ -33,7 +33,7 @@ fn project_config(
     let directory = services.paths.config_directory()?;
     actions::load_project_with_catalog(
         &state.0.lock().map_err(|e| e.to_string())?.plugins,
-        &services,
+        services,
         &directory,
         id,
     )?;
@@ -48,7 +48,7 @@ fn project_actions(
     id: u64,
 ) -> Result<String, String> {
     state.0.lock().map_err(|e| e.to_string())?.project(id)?;
-    actions::read_project_yaml_with(&services, &services.paths.config_directory()?, id)
+    actions::read_project_yaml_with(services, &services.paths.config_directory()?, id)
 }
 
 fn save_project_actions(
@@ -69,7 +69,7 @@ fn save_project_actions(
 }
 
 fn default_actions(services: &system::SystemServices) -> Result<String, String> {
-    actions::read_default_yaml_with(&services, &services.paths.config_directory()?)
+    actions::read_default_yaml_with(services, &services.paths.config_directory()?)
 }
 
 fn default_config(services: &system::SystemServices) -> Result<String, String> {

@@ -156,6 +156,7 @@ pub struct ControlEndpoint(Arc<dyn std::any::Any + Send + Sync>);
 
 pub trait ControlConnection: io::Read + io::Write + Send {
     fn writer(&self) -> io::Result<Box<dyn ControlConnection>>;
+    fn allow_idle(&self) -> io::Result<()>;
     fn verify_owner(&self) -> Result<(), String>;
     fn read_timeout(&self, timeout: std::time::Duration) -> io::Result<()>;
     fn write_timeout(&self, timeout: std::time::Duration) -> io::Result<()>;

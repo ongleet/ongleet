@@ -29,9 +29,7 @@ pub fn connect(
             wire::send(&mut stream, &Frame::Hello(VERSION, std::process::id()))?;
             return match wire::read(&mut stream)? {
                 Frame::Accepted(VERSION) => {
-                    stream
-                        .read_timeout(Duration::from_secs(86400 * 30))
-                        .map_err(|e| e.to_string())?;
+                    stream.allow_idle().map_err(|e| e.to_string())?;
                     Ok(Some(stream))
                 }
                 Frame::Retry if Instant::now() < deadline => {

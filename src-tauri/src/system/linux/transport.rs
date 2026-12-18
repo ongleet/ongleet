@@ -31,6 +31,9 @@ fn verify_peer(stream: &UnixStream) -> Result<(), String> {
 }
 
 impl ControlConnection for UnixStream {
+    fn allow_idle(&self) -> io::Result<()> {
+        self.set_read_timeout(None)
+    }
     fn writer(&self) -> io::Result<Box<dyn ControlConnection>> {
         Ok(Box::new(self.try_clone()?))
     }

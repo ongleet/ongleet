@@ -362,8 +362,7 @@ pub async fn sdk_request(
     let watch_app = app.clone();
     let (result, changed) =
         tokio::task::spawn_blocking(move || -> Result<(serde_json::Value, bool), String> {
-            if job.is_some() {
-                let job = job.unwrap();
+            if let Some(job) = job {
                 let result = match request {
                     Request::Process { request } => super::process::execute_with(
                         system.processes.as_ref(),

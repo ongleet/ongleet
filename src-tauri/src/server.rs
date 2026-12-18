@@ -193,9 +193,7 @@ pub fn run(
         if wire::send(&mut stream, &Frame::Accepted(VERSION)).is_err() {
             continue;
         }
-        stream
-            .read_timeout(Duration::from_secs(86400 * 30))
-            .map_err(|e| e.to_string())?;
+        stream.allow_idle().map_err(|e| e.to_string())?;
         let writer = stream.writer().map_err(|e| e.to_string())?;
         let peer = Arc::new(Peer {
             pid,

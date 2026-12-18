@@ -84,7 +84,11 @@ impl Connection {
                 unsafe { bytes.as_mut_ptr().add(offset) },
                 bytes.len() - offset,
                 write,
-                millis(remaining),
+                if timeout == u32::MAX {
+                    u32::MAX
+                } else {
+                    millis(remaining)
+                },
             )?;
             if n == 0 {
                 return Err(io::ErrorKind::UnexpectedEof.into());
@@ -130,7 +134,15 @@ impl Read for Connection {
             if remaining.is_zero() {
                 return Err(io::ErrorKind::TimedOut.into());
             }
-            self.transfer_all(&mut frame, false, millis(remaining))?;
+            self.transfer_all(
+                &mut frame,
+                false,
+                if timeout == u32::MAX {
+                    5000
+                } else {
+                    millis(remaining)
+                },
+            )?;
             self.pending = frame;
             self.offset = 0;
         }
@@ -160,6 +172,10 @@ impl Write for Connection {
     }
 }
 impl ControlConnection for Connection {
+    fn allow_idle(&self) -> io::Result<()> {
+        *self.read_timeout.lock().unwrap() = u32::MAX;
+        Ok(())
+    }
     fn writer(&self) -> io::Result<Box<dyn ControlConnection>> {
         Ok(Box::new(Self::new(self.io.handle.clone(), self.server)?))
     }
