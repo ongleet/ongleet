@@ -906,3 +906,34 @@ fn remote_output_window_bounds_reordered_acks_and_replays_after_disconnect() {
     assert_eq!(drain(&session, &replay), vec![b'x'; 262144]);
     session.close().unwrap();
 }
+
+#[test]
+fn pipelined_input_orders_real_pty_writes_and_discards_stale_batches() {
+    let (output, receive) = channel();
+    let mut session = TerminalSession::spawn(
+        45,
+        launch("import tty,os; tty.setraw(0); print('ready'); data=b''\nwhile len(data)<8: data+=os.read(0,8-len(data))\nos.write(1,data)"),
+        output,
+    ).unwrap();
+    let Output::Data { seq, .. } = receive.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("PTY readiness missing")
+    };
+    session.acknowledge(seq).unwrap();
+    assert!(session.batch(1, 1, vec![0; 8193]).is_err());
+    let stale = session.batch(1, 1, b"stale".to_vec()).unwrap();
+    session.disconnect();
+    let (output, receive) = channel();
+    let generation = session.attach(output).unwrap().input_generation;
+    assert!(stale.write().is_err());
+    std::thread::scope(|scope| {
+        for seq in (1..=8).rev() {
+            let request = session
+                .batch(generation, seq, vec![b'0' + seq as u8])
+                .unwrap();
+            scope.spawn(move || assert_eq!(request.write().unwrap(), seq));
+        }
+    });
+    let bytes = drain(&session, &receive);
+    assert!(bytes.ends_with(b"12345678"));
+    session.close().unwrap();
+}

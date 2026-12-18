@@ -143,9 +143,9 @@ struct Admission {
 impl Default for Admission {
     fn default() -> Self {
         Self {
-            input: Semaphore::new(4),
+            input: Semaphore::new(8),
             input_capacity: Semaphore::new(128),
-            ordinary: Semaphore::new(wire::MAX_IN_FLIGHT - 20),
+            ordinary: Semaphore::new(wire::MAX_IN_FLIGHT - 24),
             control: Semaphore::new(8),
             ordinary_capacity: Semaphore::new(1024),
             control_capacity: Semaphore::new(256),
@@ -405,7 +405,7 @@ mod tests {
         let _inputs = admission
             .lane("sdk_pty", &input)
             .0
-            .try_acquire_many(4)
+            .try_acquire_many(8)
             .unwrap();
         let ack = serde_json::json!({"request":{"operation":"acknowledge"}});
         let _ack = admission.lane("sdk_pty", &ack).0.try_acquire().unwrap();

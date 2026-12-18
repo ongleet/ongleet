@@ -437,7 +437,12 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
           options.bracketedPaste,
         );
       },
-      input: (runtimeId: number, bytes: number[]) => pty<void>('input', { runtimeId, bytes }),
+      input: async (runtimeId: number, bytes: number[], generation?: number, seq?: number) => {
+        if (generation === undefined) return pty<void>('input', { runtimeId, bytes });
+        const ack = await pty<number>('input', { runtimeId, bytes, generation, seq });
+        if (ack !== seq)
+          throw new SdkError('unavailable', 'Invalid terminal input acknowledgement');
+      },
       resize: (runtimeId: number, cols: number, rows: number) =>
         pty<void>('resize', { runtimeId, cols, rows }),
       status: (runtimeId: number) => pty<ProcessStatus>('status', { runtimeId }),

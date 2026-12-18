@@ -45,3 +45,38 @@ queue.dispose();
 await release();
 assert.equal(decoded().at(-1), 'last');
 console.log('PASS: batched Unicode, separate Enter, bounded paste, failure and disposal');
+
+const writes = [];
+const failures = [];
+const ordered = new TerminalInputQueue(
+  (bytes, seq) => new Promise((resolve, reject) => writes.push({ bytes, seq, resolve, reject })),
+  (error) => failures.push(error),
+  true,
+);
+for (const char of 'abcdefghij\r') ordered.push(encoder.encode(char));
+assert.deepEqual(
+  writes.map((w) => w.seq),
+  [1, 2, 3, 4, 5, 6, 7, 8],
+);
+writes[6].resolve();
+await Promise.resolve();
+assert.equal(writes.length, 9);
+assert.equal(Buffer.from(writes[8].bytes).toString(), 'ij');
+writes[1].resolve();
+await Promise.resolve();
+assert.equal(writes.length, 9);
+writes[8].resolve();
+await Promise.resolve();
+assert.deepEqual(writes[9].bytes, [13]);
+writes[9].resolve();
+await Promise.resolve();
+ordered.push(new Uint8Array(65536).fill(65));
+assert.equal(writes.length, 18);
+ordered.push(encoder.encode('x'));
+assert.equal(failures.length, 1);
+writes[10].reject(new Error('offline'));
+await Promise.resolve();
+ordered.push(encoder.encode('\r'));
+assert.equal(failures.length, 2);
+assert.equal(writes.length, 18);
+console.log('PASS: eight writes, cumulative completion, bounded bytes and cancellation');

@@ -19,7 +19,13 @@ export type PtyOutput =
   | { type: 'programStatus' }
   | { type: 'eof' }
   | { type: 'error'; message: string };
-export type Attachment = { id: number; cols: number; rows: number; replay: boolean };
+export type Attachment = {
+  inputGeneration?: number;
+  id: number;
+  cols: number;
+  rows: number;
+  replay: boolean;
+};
 export type TextDocument = {
   path: string;
   text: string;

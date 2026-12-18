@@ -650,6 +650,10 @@ pub enum PtyRequest {
         seq: u64,
     },
     Input {
+        #[serde(default)]
+        generation: Option<u64>,
+        #[serde(default)]
+        seq: Option<u64>,
         #[serde(rename = "runtimeId")]
         runtime_id: u64,
         bytes: Vec<u8>,
@@ -812,7 +816,21 @@ async fn pty_operation(
                     .resize(cols, rows)?;
                 Ok(serde_json::Value::Null)
             }
-            PtyRequest::Input { bytes, .. } => {
+            PtyRequest::Input {
+                bytes,
+                generation,
+                seq,
+                ..
+            } => {
+                if generation.is_some() || seq.is_some() {
+                    let batch = guard.runtime.terminals.get(&id).unwrap().batch(
+                        generation.ok_or("Missing input generation")?,
+                        seq.ok_or("Missing input sequence")?,
+                        bytes,
+                    )?;
+                    drop(guard);
+                    return Ok(serde_json::json!(batch.write()?));
+                }
                 let result = guard
                     .runtime
                     .terminals

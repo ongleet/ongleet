@@ -426,8 +426,9 @@ export class TerminalFrontend {
         this.id = connection.id;
         this.inputQueue?.dispose();
         this.inputQueue = new TerminalInputQueue(
-          (bytes) => this.sdk.pty.input(connection.id, bytes),
+          (bytes, seq) => this.sdk.pty.input(connection.id, bytes, connection.inputGeneration, seq),
           this.error,
+          connection.inputGeneration !== undefined,
         );
         if (!this.replaying) this.history?.changed();
         return connection.id;

@@ -34,6 +34,7 @@ impl SessionRegistry {
         }
         let id = self.start(tab_id, cols, rows, output)?;
         Ok(Some(Attachment {
+            input_generation: 1,
             id,
             cols,
             rows,

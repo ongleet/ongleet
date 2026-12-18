@@ -1,3 +1,4 @@
+mod input;
 #[cfg(feature = "native-vt")]
 mod native;
 pub mod program_status;
@@ -152,6 +153,7 @@ impl Flow {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Attachment {
+    pub input_generation: u64,
     pub id: u64,
     pub cols: u16,
     pub rows: u16,
@@ -159,6 +161,7 @@ pub struct Attachment {
 }
 
 struct Input {
+    generation: Option<u64>,
     bytes: Vec<u8>,
     enter: bool,
     done: mpsc::Sender<Result<(), String>>,
@@ -182,6 +185,7 @@ pub struct TerminalSession {
     pub watch: Arc<watch::Watch>,
     initial_cols: u16,
     initial_rows: u16,
+    input_window: Arc<input::Window>,
     resources: Arc<(Mutex<Resources>, Condvar)>,
     control: Arc<dyn TerminalControl>,
     cancel_input: Arc<dyn Cancellation>,
@@ -249,6 +253,8 @@ impl TerminalSession {
             }),
             Condvar::new(),
         ));
+        let input_window = Arc::new(input::Window::new());
+        let writer_window = input_window.clone();
         let writer_cancel = cancel_input.clone();
         let (input, pending_input) = mpsc::sync_channel::<Input>(1);
         let writer_thread = std::thread::spawn(move || {
@@ -269,6 +275,12 @@ impl TerminalSession {
                             std::thread::sleep(Duration::from_millis(500));
                             submit = false;
                             bytes = b"\r";
+                        }
+                        if request
+                            .generation
+                            .is_some_and(|generation| !writer_window.current(generation))
+                        {
+                            return Err("Stale terminal input".into());
                         }
                         if writer_cancel.is_cancelled() {
                             return Err("Terminal has exited".into());
@@ -346,6 +358,7 @@ impl TerminalSession {
                             // output ACKs or shutdown when input is saturated.
                             let (done, _) = mpsc::channel();
                             let _ = status_input.try_send(Input {
+                                generation: None,
                                 bytes,
                                 enter: false,
                                 done,
@@ -382,6 +395,7 @@ impl TerminalSession {
                                     if state.output.is_none() && !reply.is_empty() {
                                         let (done, _) = mpsc::channel();
                                         let _ = status_input.try_send(Input {
+                                            generation: None,
                                             bytes: reply,
                                             enter: false,
                                             done,
@@ -545,6 +559,7 @@ impl TerminalSession {
             id,
             #[cfg(feature = "native-vt")]
             engine,
+            input_window,
             previous_history: String::new(),
             program_status,
             watch,
@@ -562,6 +577,7 @@ impl TerminalSession {
     pub fn disconnect(&self) {
         let (lock, changed) = &*self.flow;
         let mut flow = lock.lock().unwrap();
+        self.input_window.reset(false);
         flow.output = None;
         flow.pending.clear();
         flow.acked = flow.sent;
@@ -607,6 +623,7 @@ impl TerminalSession {
         flow.dispatch();
         changed.notify_all();
         Ok(Attachment {
+            input_generation: self.input_window.reset(true),
             id: self.id,
             cols: self.initial_cols,
             rows: self.initial_rows,
@@ -649,7 +666,12 @@ impl TerminalSession {
             .input
             .as_ref()
             .ok_or("Terminal is stopped")?
-            .try_send(Input { bytes, enter, done })
+            .try_send(Input {
+                generation: None,
+                bytes,
+                enter,
+                done,
+            })
             .map_err(|e| e.to_string())?;
         Ok(result)
     }
@@ -684,6 +706,7 @@ impl TerminalSession {
     /// Owned worker controls allow cleanup to wait outside the registry mutex.
     pub(crate) fn close_task(&self) -> TerminalClose {
         TerminalClose {
+            input_window: self.input_window.clone(),
             resources: self.resources.clone(),
             control: self.control.clone(),
             cancel_input: self.cancel_input.clone(),
@@ -702,6 +725,7 @@ impl TerminalSession {
 /// Does not own the terminal definition; dropping an unexecuted task has no effect.
 /// Registry reservations serialize explicit close operations for one runtime.
 pub(crate) struct TerminalClose {
+    input_window: Arc<input::Window>,
     resources: Arc<(Mutex<Resources>, Condvar)>,
     control: Arc<dyn TerminalControl>,
     cancel_input: Arc<dyn Cancellation>,
@@ -715,6 +739,7 @@ impl TerminalClose {
         if self.closed.load(std::sync::atomic::Ordering::Acquire) {
             return Ok(());
         }
+        self.input_window.reset(false);
         self.control.stop()?;
         self.cancel_input.cancel();
         self.cancel_read.cancel();
