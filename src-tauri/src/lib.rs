@@ -85,11 +85,7 @@ pub fn serve(services: system::SystemServices) -> Result<(), String> {
     }
     #[cfg(feature = "web")]
     if !args.is_empty() {
-        return system::web::run(
-            &directory,
-            wire::endpoint(&services, &directory)?.address()?,
-            args,
-        );
+        return system::web::run(wire::endpoint(&services, &directory)?.address()?, args);
     }
     if !args.is_empty() {
         return Err("Unknown server arguments. Use --help".into());

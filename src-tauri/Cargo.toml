@@ -19,7 +19,7 @@ required-features = ["server"]
 [features]
 default = ["desktop"]
 server = ["tokio/signal"]
-web = ["server","dep:axum","dep:tower-http","dep:include_dir","dep:mime_guess","dep:futures-util","tokio/io-std","tokio/io-util","tokio/net"]
+web = ["server","dep:axum","dep:tower-http","dep:include_dir","dep:mime_guess","dep:futures-util","tokio/io-util","tokio/net"]
 native-vt = ["dep:ghostty-vt"]
 desktop = [
     "dep:tauri", "dep:tauri-build", "dep:tauri-plugin-clipboard-manager",

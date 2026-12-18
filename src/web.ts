@@ -146,17 +146,18 @@ export async function connectWeb(render: () => void) {
     socket = new WebSocket('ws://' + location.host + '/ws', ['ongleet-v1', key]);
     socket.binaryType = 'arraybuffer';
     let busy = false;
+    const heartbeat = setInterval(() => {
+      if (connected && socket.readyState === WebSocket.OPEN) socket.send('alive');
+    }, 15000);
     socket.onmessage = ({ data }) => {
       if (data instanceof ArrayBuffer) {
         const view = new DataView(data);
         const route = Number(view.getBigUint64(4));
-        outputs
-          .get(route)
-          ?.channel.onmessage({
-            type: 'data',
-            seq: Number(view.getBigUint64(12)),
-            bytes: Array.from(new Uint8Array(data, 20)),
-          });
+        outputs.get(route)?.channel.onmessage({
+          type: 'data',
+          seq: Number(view.getBigUint64(12)),
+          bytes: Array.from(new Uint8Array(data, 20)),
+        });
         return;
       }
       const frame = JSON.parse(data);
@@ -181,6 +182,7 @@ export async function connectWeb(render: () => void) {
       else if (frame === 'Exit') socket.close();
     };
     socket.onclose = () => {
+      clearInterval(heartbeat);
       if (!busy)
         status(
           connected

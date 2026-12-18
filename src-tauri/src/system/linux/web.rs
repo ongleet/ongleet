@@ -40,7 +40,7 @@ struct Gateway {
     host: String,
     endpoint: String,
     auth: Mutex<Auth>,
-    connections: tokio::sync::Semaphore,
+    connections: Arc<tokio::sync::Semaphore>,
 }
 struct Auth {
     link: Option<(String, Instant)>,
@@ -90,9 +90,13 @@ impl Drop for Cleanup {
         let _ = fs::remove_file(&self.0);
     }
 }
-pub(crate) fn run(directory: &Path, endpoint: &str, args: Vec<OsString>) -> Result<(), String> {
-    let socket = if directory == super::paths::data_directory("ongleet")?
-        && std::env::var_os("XDG_DATA_HOME").is_none()
+pub(crate) fn run(endpoint: &str, args: Vec<OsString>) -> Result<(), String> {
+    let socket = if endpoint
+        == super::paths::socket_path(
+            &PathBuf::from(std::env::var_os("HOME").ok_or("Missing HOME")?)
+                .join(".local/share/ongleet/.desktop-ipc"),
+        )?
+        .to_string_lossy()
     {
         Path::new(endpoint).with_file_name("ongleet-web.sock")
     } else {
@@ -148,7 +152,7 @@ async fn serve(socket: PathBuf, endpoint: &str, port: u16) -> std::io::Result<()
             window: Instant::now(),
             attempts: 0,
         }),
-        connections: tokio::sync::Semaphore::new(4),
+        connections: Arc::new(tokio::sync::Semaphore::new(4)),
     });
     let app = Router::new()
         .route("/access", post(exchange))
@@ -250,7 +254,8 @@ async fn upgrade(
 ) -> Result<Response, StatusCode> {
     let permit = g
         .connections
-        .try_acquire()
+        .clone()
+        .try_acquire_owned()
         .map_err(|_| StatusCode::TOO_MANY_REQUESTS)?;
     {
         let mut a = g.auth.lock().unwrap();
@@ -266,15 +271,13 @@ async fn upgrade(
             return Err(StatusCode::UNAUTHORIZED);
         }
     }
-    drop(permit);
+
     Ok(ws
         .protocols(["ongleet-v1"])
         .max_message_size(LIMIT)
         .max_frame_size(LIMIT)
         .on_upgrade(move |socket| async move {
-            let Ok(_slot) = g.connections.try_acquire() else {
-                return;
-            };
+            let _slot = permit;
             let _ = bridge(socket, &g.endpoint).await;
         }))
 }
@@ -354,10 +357,20 @@ fn call(text: &str, last: &mut u64) -> Result<Vec<u8>, Failure> {
     Ok(wire::encode(&Frame::Call(id, name, args))?)
 }
 async fn bridge(mut ws: WebSocket, endpoint: &str) -> Result<(), Failure> {
-    let mut ipc = connect(endpoint).await?;
-    ipc.write_all(&wire::encode(&Frame::Attach(wire::VERSION))?)
-        .await?;
-    let response = timeout(WAIT, record(&mut ipc)).await??;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let (ipc, response) = loop {
+        let mut ipc = connect(endpoint).await?;
+        ipc.write_all(&wire::encode(&Frame::Attach(wire::VERSION))?)
+            .await?;
+        let response = timeout(WAIT, record(&mut ipc)).await??;
+        if matches!(serde_json::from_slice::<Frame>(&response)?, Frame::Retry)
+            && Instant::now() < deadline
+        {
+            tokio::time::sleep(Duration::from_millis(80)).await;
+            continue;
+        }
+        break (ipc, response);
+    };
     let accepted = matches!(
         serde_json::from_slice::<Frame>(&response)?,
         Frame::Accepted(wire::VERSION)
@@ -371,8 +384,10 @@ async fn bridge(mut ws: WebSocket, endpoint: &str) -> Result<(), Failure> {
     let (mut sink, mut source) = ws.split();
     let upstream = async {
         let mut last = 0;
-        while let Some(message) = source.next().await {
+        // Require JS consumption even if Firefox continues answering protocol pings.
+        while let Some(message) = timeout(Duration::from_secs(60), source.next()).await? {
             match message? {
+                Message::Text(s) if s == "alive" => (),
                 Message::Text(s) => {
                     timeout(WAIT, writer.write_all(&call(&s, &mut last)?)).await??
                 }
@@ -394,4 +409,56 @@ async fn bridge(mut ws: WebSocket, endpoint: &str) -> Result<(), Failure> {
         }
     };
     tokio::select! {r=upstream=>r,r=downstream=>r}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn link_is_single_use_and_expires() {
+        let mut auth = Auth {
+            link: Some(("expired".into(), Instant::now() - TTL)),
+            grant: None,
+            window: Instant::now(),
+            attempts: 0,
+        };
+        assert!(auth.exchange("expired").is_none());
+        auth.link = Some(("valid".into(), Instant::now()));
+        assert!(auth.exchange("").is_none());
+        assert_eq!(auth.exchange("valid").unwrap().len(), 64);
+        assert!(auth.exchange("valid").is_none());
+        for _ in 0..24 {
+            auth.allow();
+        }
+        assert!(!auth.allow());
+    }
+    #[test]
+    fn reject_reordered_calls_and_private_frames() {
+        let mut last = 0;
+        for bad in [
+            "{",
+            r#"{"Attach":1}"#,
+            r#"{"Call":[1,"shutdown",{}]}"#,
+            r#"{"Call":[1,"asset",{}]}"#,
+        ] {
+            assert!(call(bad, &mut last).is_err());
+        }
+        let text = r#"{"Call":[2,"sessions",{}]}"#;
+        assert!(call(text, &mut last).is_ok());
+        assert!(call(text, &mut last).is_err());
+    }
+    #[tokio::test]
+    async fn embedded_assets_only() {
+        assert_eq!(asset("/".parse().unwrap()).await.status(), StatusCode::OK);
+        assert_eq!(
+            asset("/assets/../index.html".parse().unwrap())
+                .await
+                .status(),
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            asset("/src/main.tsx".parse().unwrap()).await.status(),
+            StatusCode::NOT_FOUND
+        );
+    }
 }
