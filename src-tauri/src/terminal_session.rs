@@ -45,6 +45,7 @@ pub enum Output {
     Exit { code: u32 },
     Eof,
     ProgramStatus,
+    InputPrivacy { private: bool },
     Error { message: String },
 }
 
@@ -79,6 +80,7 @@ struct Flow {
     receipts: u8,
     closed: bool,
     output: Option<Channel<Output>>,
+    private_input: bool,
     journal: Vec<Record>,
     journal_bytes: usize,
     incomplete: bool,
@@ -368,6 +370,14 @@ impl TerminalSession {
                         if state.closed {
                             break;
                         }
+                        // Live metadata only. Never replay a historical password prompt's mode.
+                        let private = reader.private_input();
+                        if private != state.private_input {
+                            state.private_input = private;
+                            if let Some(output) = &state.output {
+                                let _ = output.send(Output::InputPrivacy { private });
+                            }
+                        }
                         if state.draining {
                             drained += n;
                             if drained > 1024 * 1024 {
@@ -598,6 +608,9 @@ impl TerminalSession {
                 let image = engine.restore()?;
                 restored = Some((image.cols, image.rows, image.bytes));
             }
+        }
+        if flow.private_input {
+            output.send(Output::InputPrivacy { private: true })?;
         }
         flow.output = Some(output);
         if !self.program_status.lock().unwrap().records().is_empty() {

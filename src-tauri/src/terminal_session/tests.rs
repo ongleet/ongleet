@@ -33,7 +33,7 @@ fn drain(session: &TerminalSession, receive: &mpsc::Receiver<Output>) -> Vec<u8>
                 session.acknowledge(seq).unwrap();
             }
             Output::Size { seq, .. } | Output::Ready { seq } => session.acknowledge(seq).unwrap(),
-            Output::Exit { .. } | Output::ProgramStatus => {}
+            Output::Exit { .. } | Output::ProgramStatus | Output::InputPrivacy { .. } => {}
             Output::Eof => return result,
             Output::Error { message } => panic!("PTY read failed: {message}"),
         }
@@ -935,5 +935,40 @@ fn pipelined_input_orders_real_pty_writes_and_discards_stale_batches() {
     });
     let bytes = drain(&session, &receive);
     assert!(bytes.ends_with(b"12345678"));
+    session.close().unwrap();
+}
+
+#[test]
+fn password_mode_precedes_the_prompt_and_clears_after_echo_returns() {
+    let (output, receive) = channel();
+    let mut session = TerminalSession::spawn(
+        46,
+        launch(
+            r#"import termios
+s = termios.tcgetattr(0)
+s[3] = (s[3] | termios.ICANON) & ~termios.ECHO
+termios.tcsetattr(0, termios.TCSANOW, s)
+input('Private: ')
+s[3] |= termios.ECHO
+termios.tcsetattr(0, termios.TCSANOW, s)
+input('Normal: ')"#,
+        ),
+        output,
+    )
+    .unwrap();
+    let next = || receive.recv_timeout(Duration::from_secs(5)).unwrap();
+    for expected in [true, false] {
+        assert!(matches!(next(), Output::InputPrivacy {private} if private==expected));
+        let Output::Data { seq, .. } = next() else {
+            panic!("Missing prompt")
+        };
+        session.acknowledge(seq).unwrap();
+        session
+            .queue_input(vec![b'\n'])
+            .unwrap()
+            .recv()
+            .unwrap()
+            .unwrap();
+    }
     session.close().unwrap();
 }

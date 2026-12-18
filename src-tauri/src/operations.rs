@@ -446,7 +446,11 @@ pub async fn dispatch(
 ) -> Result<Value, Value> {
     let peer = app.peer()?;
     let binary = args["terminalProtocol"] == wire::TERMINAL_VERSION;
+    let privacy = args["inputPrivacy"] == true;
     let output = terminal_session::Channel::new(move |event| {
+        if !privacy && matches!(event, terminal_session::Output::InputPrivacy { .. }) {
+            return Ok(());
+        }
         if binary {
             if let terminal_session::Output::Data { seq: record, bytes } = event {
                 return peer.send(wire::Frame::TerminalData(seq, record, bytes));

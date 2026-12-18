@@ -61,6 +61,10 @@ pub trait Cancellation: Send + Sync {
     fn is_cancelled(&self) -> bool;
 }
 pub trait TerminalReader: Send {
+    /// Canonical input with terminal echo disabled, when observable.
+    fn private_input(&self) -> bool {
+        false
+    }
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize>;
     fn wait(&self) -> Result<bool, String>;
 }

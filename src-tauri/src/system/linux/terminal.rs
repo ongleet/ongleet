@@ -105,6 +105,18 @@ struct Reader {
     cancel: Arc<IoCancel>,
 }
 impl TerminalReader for Reader {
+    fn private_input(&self) -> bool {
+        use std::os::fd::AsRawFd;
+        let mut settings = std::mem::MaybeUninit::uninit();
+        // SAFETY: poll is a live duplicate of the PTY master. A successful
+        // tcgetattr initializes the entire termios structure.
+        if unsafe { libc::tcgetattr(self.poll.as_raw_fd(), settings.as_mut_ptr()) } != 0 {
+            return true;
+        }
+        let flags = unsafe { settings.assume_init() }.c_lflag;
+        flags & (libc::ICANON | libc::ECHO) == libc::ICANON
+    }
+
     fn read(&mut self, bytes: &mut [u8]) -> std::io::Result<usize> {
         self.reader.read(bytes)
     }
