@@ -70,7 +70,7 @@ cells retain their launch colors.
 
 See the [illustrated user guide](docs/USER_GUIDE.md) for a walkthrough of each tool.
 
-Claude Code users can configure `ong-claude` for per-tab conversation restoration,
+The default Claude action uses `ong-claude` for per-tab conversation restoration,
 automatic restart and activity indicators. See the [usage guide](docs/USAGE.md#claude-code-conversation-restoration).
 
 ## Let your agent drive

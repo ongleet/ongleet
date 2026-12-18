@@ -5,6 +5,24 @@ const SEED_NAME: &str = "Bash";
 const SEED_NAME: &str = "PowerShell";
 
 #[test]
+fn shipped_actions_cover_bundled_plugins_and_both_agents() {
+    let actions = parse(DEFAULTS).unwrap();
+    for manifest in crate::plugins::manifests() {
+        let kind = manifest["id"].as_str().unwrap();
+        assert!(
+            actions.iter().any(|a| a.kind == kind),
+            "Missing default action for {kind}"
+        );
+    }
+    for id in ["codex", "claude"] {
+        let agent = actions.iter().find(|a| a.id == id).unwrap();
+        assert_eq!(agent.kind, "terminal");
+        assert_eq!(agent.config["executable"], format!("ong-{id}"));
+        assert_eq!(agent.config["agentReceiver"], true);
+    }
+}
+
+#[test]
 fn project_actions_are_independent_and_reloadable() {
     let directory =
         std::env::temp_dir().join(format!("project-actions-test-{}", std::process::id()));

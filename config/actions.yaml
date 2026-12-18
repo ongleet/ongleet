@@ -17,9 +17,21 @@ actions:
       executable: ong-codex
       args: []
       env: {}
+  - id: claude
+    name: Claude
+    kind: terminal
+    config:
+      agentReceiver: true
+      executable: ong-claude
+      args: []
+      env: {}
   - id: files
     name: Files
     kind: files
+    config: {}
+  - id: search
+    name: Search
+    kind: search
     config: {}
   - id: pull-request
     name: Pull request
@@ -32,4 +44,12 @@ actions:
   - id: note
     name: Note
     kind: note
+    config: {}
+  - id: meeting-room
+    name: Meeting room
+    kind: meeting-room
+    config: {}
+  - id: sdk-example
+    name: SDK example
+    kind: sdk-example
     config: {}

@@ -78,7 +78,7 @@ Terminal launch also requires Linux cgroup v2, a writable systemd user delegatio
 
 See [Tauri's prerequisites](https://v2.tauri.app/start/prerequisites/). A graphical desktop session is required. The prototype does not change shell or Codex configuration. Codex must already be installed, available on PATH, and configured by the user.
 
-Open the **Session** menu in the top bar to launch **Bash**, **Codex**, **Files**, or **Pull request** directly. The same menu lists configured external actions. **Custom tab…** opens a name, plugin type and configuration form for a single new tab without editing project actions. Each opening keeps its own launch configuration and runtime state. Launch settings are edited under Edit project → Actions, or in its YAML tab. To replace an exited or legacy stopped tab, close it and open a new tab.
+Open the **Session** menu in the top bar to launch the default shell, **Codex**, **Claude**, **Files**, **Search**, **Pull request**, **Diff**, **Note**, **Meeting room**, or **SDK example**. The same menu lists configured external actions. **Custom tab…** opens a name, plugin type and configuration form for a single new tab without editing project actions. Each opening keeps its own launch configuration and runtime state. Launch settings are edited under Edit project → Actions, or in its YAML tab. To replace an exited or legacy stopped tab, close it and open a new tab.
 
 ## Install a local Ubuntu package
 
@@ -116,7 +116,7 @@ Group root changes affect the default for future sessions, while existing sessio
 
 Click the group's chevron/name to fold or unfold its session list. Folding is persisted and only hides sidebar entries: it does not close sessions, change the active terminal, or interrupt output. Reorder sessions inside their group with their existing drag grips/keyboard shortcuts. A group can be deleted only after its sessions have been moved or closed. Session/root directories and group configuration files are never deleted by these operations.
 
-Each project has one YAML file at `$XDG_CONFIG_HOME/ongleet/projects/<id>/actions.yaml`, normally under `~/.config/`. Open **Edit project** to see its exact path. The file is initialized on first Edit/New tab access with Bash, Codex, Files and Pull request defaults. Each file is independent. The top bar **Application** menu provides **New project…**, **Configure…** for default actions, and **Quit**.
+Each project has one YAML file at `$XDG_CONFIG_HOME/ongleet/projects/<id>/actions.yaml`, normally under `~/.config/`. Open **Edit project** to see its exact path. The file is initialized on first Edit/New tab access from your default actions. Each file is independent. The top bar **Application** menu provides **New project…**, **Configure…** for default actions, and **Quit**.
 
 Default actions are edited as a form or YAML and stored at `$XDG_CONFIG_HOME/ongleet/actions.yaml`. They are copied when a project actions file is first initialized; existing project files keep their settings. The first terminal action starts in each new session. Invalid defaults prevent initialization and can be repaired in the default YAML editor.
 
@@ -393,14 +393,15 @@ The control socket is mode 0600 under `/run/user/<uid>` (required owner-only), v
 
 ## Claude Code conversation restoration
 
-Install Claude Code so `claude` is on PATH, then configure a terminal action:
+Install Claude Code so `claude` is on PATH. The shipped **Claude** action uses this configuration. For existing projects, add the entry to the actions list.
 
 ```yaml
 actions:
   - id: claude
-    name: Claude Code
+    name: Claude
     kind: terminal
     config:
+      agentReceiver: true
       executable: ong-claude
       args: []
 ```
@@ -456,7 +457,7 @@ Example entries in a project's `actions` list:
     args: ['--working-directory={{session.path}}']
 ```
 
-Use an installed executable with supported arguments. These examples require opt-in; Bash and Codex remain the shipped defaults. Direct executable mode passes argument arrays without shell evaluation. External action executable, arguments, directory override and environment values support `{{session.path}}`, `{{session.name}}`, `{{session.id}}`, `{{project.path}}`, `{{project.name}}`, and `{{project.id}}`. Values come from current session metadata at launch, not a shell's current directory.
+Use an installed executable with supported arguments. These examples require opt-in; the shipped terminal actions are the platform shell, Codex and Claude. Direct executable mode passes argument arrays without shell evaluation. External action executable, arguments, directory override and environment values support `{{session.path}}`, `{{session.name}}`, `{{session.id}}`, `{{project.path}}`, `{{project.name}}`, and `{{project.id}}`. Values come from current session metadata at launch, not a shell's current directory.
 
 Substitution is a single literal pass, preserving spaces, Unicode, braces and shell metacharacters inside argument values. Unknown or unclosed placeholders fail the launch. Tilde and arbitrary environment-variable expansion are not supported. Placeholder expansion is for external actions only.
 
