@@ -2,6 +2,29 @@
 
 Read the sections relevant to your change. See [stack](STACK.md), [validation](VALIDATION.md) and [full contracts](reference/ENGINEERING.md) for detail.
 
+## Desktop and local server
+
+`src/backend.ts` defines the frontend request, event and stream interface.
+`client.rs` forwards commands and delivers channel output by request ID.
+Window operations, clipboard, dialogs, link opening and UI diagnostics stay local.
+`server.rs` owns the registry and runs `operations.rs` without Tauri handles.
+`instance.rs` serves the unchanged public CLI protocol. The existing metadata
+writer lock must be held before binding either endpoint.
+
+`wire.rs` frames JSON with a big-endian u32 length capped at 32 MiB. Both
+peers check OS identity before the version handshake. Each connection has
+monotonically increasing request IDs, up to 64 concurrent calls and a dedicated
+reader. Replies may arrive out of order. Output callbacks retain their original
+peer. Disconnect invalidates attachments, cancels plugin jobs and wakes PTY
+readers. Pending operations drain before a new client can attach.
+
+While detached, PTYs keep recording bytes and sizes without waiting for ACKs.
+Reattachment restores normal backpressure and replays through Ghostty with
+input replies suppressed. CLI screen operations require a connected client.
+Only unexpected connection loss starts the 120-second grace period. A WebView
+reload resets attachments on the existing connection. Confirmed Quit performs
+cleanup immediately. A server awaiting its first client exits after 20 seconds.
+
 ## Workspace and runtime ownership
 
 `session::SessionRegistry` is the shared facade. It owns three distinct parts:
@@ -26,7 +49,7 @@ single registry mutex; this split does not make SQLite or launch work lock-free.
 
 ## Native service boundary
 
-Each GUI, CLI and helper entry point constructs `system::SystemServices` once.
+Each GUI, server, CLI and helper entry point constructs `system::SystemServices` once.
 The registry receives it through `SessionRegistry::open_with`; storage and
 standalone operations receive the service they use. Tauri commands obtain the
 same services from application state. Production features must never call the
@@ -329,7 +352,7 @@ Checkbox-style menu items keep menu roles and button behavior.
 - External tab packages: `src-tauri/src/plugins/external.rs`, instance-owned `SessionRegistry.plugins`, CLI `plugin` commands and the observable frontend catalog in `src/plugins/index.tsx`. Package publication/removal holds the registry lock across busy checks and atomic index replacement; native SDK/action/discovery validation uses that same catalog.
 - Plugin SDK/core services: `src/sdk/`, `src/plugins/*/manifest.json`, `src-tauri/src/core/`; see [plugin development](PLUGINS.md).
 - Registry/storage/actions: `src-tauri/src/session/`, `plugins/`, `storage.rs`, `migrations/`, `actions.rs`.
-- Lifecycle/control: Rust `main.rs`, `instance.rs`, `control/`, `cli/`, `bin/`. Codex: `codex.rs`, `bin/ong-codex.rs`.
+- Lifecycle/control: Rust `main.rs`, `lib.rs`, `server.rs`, `client.rs`, `instance.rs`, `control/`, `cli/`, `bin/`. Codex: `codex.rs`, `bin/ong-codex.rs`.
 - Shipped defaults: `config/actions.yaml`; user template: `$XDG_CONFIG_HOME/ongleet/actions.yaml` (copied on project initialization); project overrides: `projects/<id>/actions.yaml`.
 - Validation: `scripts/check-*.py`, `scripts/check-*.mjs`, `scripts/terminal-probe.py`.
 

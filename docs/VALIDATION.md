@@ -4,6 +4,26 @@ The terminal compatibility gate remains open. Builds and engine tests do not
 certify WebKitGTK behavior. Record skipped checks and unavailable desktop access
 as limitations, never passes. One passing check does not complete a stage.
 
+## Local server checks (2026-12-18)
+
+On Linux with a bundled frontend, run the following three variants on private X11.
+
+```sh
+for mode in '' --reconnect --server-crash; do
+  python3 scripts/check-window-close.py $mode \
+    --application "$PWD/src-tauri/target/release/ongleet-gui" \
+    --cli "$PWD/src-tauri/target/release/ongleet" \
+    --driver /usr/bin/WebKitWebDriver --xvfb /usr/bin/Xvfb || exit 1
+done
+```
+
+The close suite exercised cancellation and confirmation. Reconnection preserved
+the PTY PID and alternate-screen text, drained 5 MiB offline and displayed the
+overflow warning. The final client loss triggered cleanup after 120.1 seconds.
+Killing the server exercised watchdog cleanup of the terminal and a detached
+child. The dialog appearance after server loss, Wayland and native macOS and
+Windows behavior still need verification.
+
 ## Recorded evidence
 
 On 2026-12-10, external trusted tab packages passed the frontend catalog checks,

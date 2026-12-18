@@ -1,6 +1,8 @@
 # Web access feasibility
 
-Assessment dated 2026-12-18. This is a proposal. Ongleet currently requires its desktop host.
+This proposal predates the [local server](ENGINEERING.md#desktop-and-local-server).
+The shipped desktop now separates PTY ownership and WebView lifetime. Browser
+access and remote authentication remain future work.
 
 ## Recommendation
 

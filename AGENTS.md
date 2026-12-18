@@ -7,7 +7,8 @@
 - Use `ONGLEET_DEBUG=1` to enable diagnostic logging. Gate future debug diagnostics behind this shared variable instead of adding separate flags. Launch with `ONGLEET_DEBUG=1 mise exec -- npm run tauri -- dev`.
 - Read `MEMORY.ignore.md` at task start when present. Keep useful dated entries around ten words each; update after work. Keep `TODO.ignore.md` limited to unfinished work.
 - Preserve Ghostty, Rust-owned PTYs, bounded IPC and cgroup containment. Do not modify shell/Codex configuration automatically.
-- No Electron, xterm.js runtime, tmux, daemon, automatic Git discovery, worktree management, setup scripts or product agent orchestration. Explicit session-linked read-only PR status is supported.
+- Keep the private, automatically launched `--server` process as the only live registry, SQLite writer and PTY owner. Keep Tauri handles and Ghostty in the client. Preserve separate desktop and public CLI protocols.
+- No Electron, xterm.js runtime, tmux, persistent daemon, automatic Git discovery, worktree management, setup scripts or product agent orchestration. Explicit session-linked read-only PR status is supported.
 
 ## Read only what the task needs
 

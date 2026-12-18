@@ -6,6 +6,13 @@ terminal engine or daemon.
 
 ## Runtime boundaries
 
+The same executable runs in two modes. Tauri owns the window, native desktop
+interactions and Ghostty WebView. The automatically launched `--server` mode
+skips WebView initialization and serves a single desktop client per data directory.
+It owns SQLite, the registry, PTYs, watchdog and the public CLI endpoint.
+Both protocols use user-private Unix sockets on Linux and macOS and named pipes
+on Windows. No TCP listener, login service or separate installation is required.
+
 Feature code depends on the seven injected contracts in `system/mod.rs`.
 The private `system/linux/`, `system/macos/` and `system/windows/` implementations
 own native mechanisms and resources;
