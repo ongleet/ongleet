@@ -445,7 +445,13 @@ pub async fn dispatch(
     args: Value,
 ) -> Result<Value, Value> {
     let peer = app.peer()?;
+    let binary = args["terminalProtocol"] == wire::TERMINAL_VERSION;
     let output = terminal_session::Channel::new(move |event| {
+        if binary {
+            if let terminal_session::Output::Data { seq: record, bytes } = event {
+                return peer.send(wire::Frame::TerminalData(seq, record, bytes));
+            }
+        }
         peer.send(wire::Frame::Output(seq, json!(event)))
     });
     let output = if args["windowed"] == true {

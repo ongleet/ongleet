@@ -190,6 +190,13 @@ impl Client {
         };
         thread::spawn(move || {
             while let Ok(frame) = wire::read(&mut stream) {
+                let frame = match frame {
+                    Frame::TerminalData(route, seq, bytes) => Frame::Output(
+                        route,
+                        serde_json::json!(terminal_session::Output::Data { seq, bytes }),
+                    ),
+                    other => other,
+                };
                 match frame {
                     Frame::Reply(id, response) => {
                         if let Some(tx) = routes.lock().unwrap().pending.remove(&id) {
@@ -322,6 +329,8 @@ pub fn backend(invoke: tauri::ipc::Invoke) -> bool {
     };
     let mut args = args.clone();
     let output = if name == "sdk_pty_connect" {
+        // Older servers ignore this field and send JSON output.
+        args["terminalProtocol"] = wire::TERMINAL_VERSION.into();
         let Ok(id) =
             serde_json::from_value::<tauri::ipc::JavaScriptChannelId>(args["output"].take())
         else {

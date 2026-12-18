@@ -30,7 +30,7 @@ impl<T> Channel<T> {
     }
 }
 
-const CHUNK: usize = 16 * 1024;
+pub(crate) const CHUNK: usize = 16 * 1024;
 const REPLAY_LIMIT: usize = 4 * 1024 * 1024;
 
 pub use crate::system::Launch;

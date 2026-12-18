@@ -7,6 +7,11 @@ use std::io::{Read, Write};
 pub type Stream = Box<dyn ControlConnection>;
 pub const MAX_IN_FLIGHT: usize = 64;
 pub const VERSION: u32 = 1;
+// Binary terminal records keep the outer desktop length prefix. The route
+// is the unique connect call in this connection, replaced on each attach.
+pub const TERMINAL_VERSION: u64 = 2;
+const DATA: &[u8; 4] = b"\0VT2";
+const DATA_HEADER: usize = 20;
 const LIMIT: usize = 32 * 1024 * 1024;
 pub fn endpoint(
     system: &SystemServices,
@@ -29,6 +34,8 @@ pub enum Frame {
     Reply(u64, Result<Value, Value>),
     Event(String, Value),
     Output(u64, Value),
+    #[serde(skip)]
+    TerminalData(u64, u64, Vec<u8>),
     Show,
     Exit,
 }
@@ -47,6 +54,23 @@ impl Write for Buffer {
     }
 }
 pub fn encode(frame: &Frame) -> Result<Vec<u8>, String> {
+    if let Frame::TerminalData(route, seq, data) = frame {
+        if *route == 0
+            || *seq == 0
+            || data.is_empty()
+            || data.len() > crate::terminal_session::CHUNK
+        {
+            return Err("Invalid binary terminal record".into());
+        }
+        let len = DATA_HEADER + data.len();
+        let mut bytes = Vec::with_capacity(len + 4);
+        bytes.extend_from_slice(&(len as u32).to_be_bytes());
+        bytes.extend_from_slice(DATA);
+        bytes.extend_from_slice(&route.to_be_bytes());
+        bytes.extend_from_slice(&seq.to_be_bytes());
+        bytes.extend_from_slice(data);
+        return Ok(bytes);
+    }
     let mut buffer = Buffer(vec![0; 4]);
     serde_json::to_writer(&mut buffer, frame).map_err(|e| e.to_string())?;
     let mut bytes = buffer.0;
@@ -64,14 +88,68 @@ pub fn read(stream: &mut impl Read) -> Result<Frame, String> {
     if len == 0 || len > LIMIT {
         return Err("Invalid desktop frame length".into());
     }
+    // Check binary lengths before allocating the body.
+    let mut tag = [0; 4];
+    let prefix = len.min(tag.len());
+    stream
+        .read_exact(&mut tag[..prefix])
+        .map_err(|e| e.to_string())?;
+    if &tag == DATA {
+        if len <= DATA_HEADER || len > DATA_HEADER + crate::terminal_session::CHUNK {
+            return Err("Invalid binary terminal length".into());
+        }
+        let mut number = || {
+            let mut field = [0; 8];
+            stream.read_exact(&mut field).map_err(|e| e.to_string())?;
+            let n = u64::from_be_bytes(field);
+            if n == 0 {
+                return Err("Invalid terminal sequence".to_owned());
+            }
+            Ok(n)
+        };
+        let route = number()?;
+        let seq = number()?;
+        let mut data = vec![0; len - DATA_HEADER];
+        stream.read_exact(&mut data).map_err(|e| e.to_string())?;
+        return Ok(Frame::TerminalData(route, seq, data));
+    }
     let mut bytes = vec![0; len];
-    stream.read_exact(&mut bytes).map_err(|e| e.to_string())?;
+    bytes[..prefix].copy_from_slice(&tag[..prefix]);
+    stream
+        .read_exact(&mut bytes[prefix..])
+        .map_err(|e| e.to_string())?;
     serde_json::from_slice(&bytes).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn terminal_frames_are_bounded_and_can_mix_with_json() {
+        let data = vec![255; crate::terminal_session::CHUNK];
+        let mut bytes = encode(&Frame::TerminalData(7, 11, data.clone())).unwrap();
+        assert_eq!(bytes.len(), data.len() + 24);
+        assert!(
+            bytes.len()
+                < encode(&Frame::Output(
+                    7,
+                    serde_json::json!({"type":"data","seq":11,"bytes":data})
+                ))
+                .unwrap()
+                .len()
+        );
+        assert!(read(&mut &bytes[..bytes.len() - 1]).is_err());
+        send(&mut bytes, &Frame::Show).unwrap();
+        let mut stream = &bytes[..];
+        assert!(matches!(read(&mut stream),Ok(Frame::TerminalData(7,11,d)) if d==data));
+        assert!(matches!(read(&mut stream), Ok(Frame::Show)));
+        bytes[8..16].fill(0);
+        assert!(read(&mut &bytes[..]).is_err());
+        bytes[..4].copy_from_slice(&((DATA_HEADER + data.len() + 1) as u32).to_be_bytes());
+        assert!(read(&mut &bytes[..8]).unwrap_err().contains("length"));
+        assert!(encode(&Frame::TerminalData(1, 1, vec![])).is_err());
+    }
+
     #[test]
     fn framing() {
         let mut bytes = encode(&Frame::Hello(VERSION, 42)).unwrap();
