@@ -56,7 +56,63 @@ PermitTTY no
     return local
 
 
-def check(directory, binaries, use_ssh, processes, native_vt, rtt):
+def benchmark(browser, directory, cli, native_vt, rtt):
+    # Synthetic keys are unique within each run. Ignore redraws of old cells.
+    import statistics
+    sample = "abcdefghijklmnopqrstuvwxyz0123"
+    tab = cli("session", "list")["sessions"][0]["tabs"][0]["id"]
+    def ready():
+        try:
+            return "READY0" in str(cli("tab", "state", str(tab)))
+        except subprocess.CalledProcessError:
+            return False
+    wait(ready, "echo program", timeout=30)
+    time.sleep(.15)
+    browser.js("""
+        const input = document.querySelector('[id^="tab-panel-"] textarea');
+        input.focus();
+        const canvas = input.closest('[id^="tab-panel-"]').querySelector('canvas');
+        const proto = CanvasRenderingContext2D.prototype;
+        const draw = proto.fillText;
+        const pending = new Map();
+        window.times = [];
+        window.starts = [];
+        window.addEventListener('keydown', e => {
+            if (e.target !== input || e.key.length !== 1) return;
+            window.starts.push(performance.now());
+            pending.set(e.key, performance.now());
+        }, true);
+        proto.fillText = function(text, ...args) {
+            const result = draw.call(this, text, ...args);
+            if (this.canvas === canvas && pending.has(text)) {
+                window.times.push(performance.now() - pending.get(text));
+                pending.delete(text);
+            }
+            return result;
+        };
+    """)
+    results = []
+    for trial in range(3):
+        start = time.monotonic()
+        for i, key in enumerate(sample):
+            time.sleep(max(0, start + i/30 - time.monotonic()))
+            browser.keys(key)
+        wait(lambda: browser.js("return times.length") == len(sample), "canvas echoes", timeout=8)
+        times, starts = browser.js("const a=[times,starts]; window.times=[]; window.starts=[]; return a")
+        assert len(starts) == len(times) == len(sample)
+        assert (directory / "typed").read_text() == sample * (trial+1)
+        results.extend(times)
+        print(f"trial={trial} rate={(len(sample)-1)*1000/(starts[-1]-starts[0]):.1f}/s "
+              f"median={statistics.median(times):.1f} last={times[-1]:.1f}", flush=True)
+        if trial < 2:
+            (directory / f"next{trial}").touch()
+            wait(lambda: f"READY{trial+1}" in str(cli("tab","state",str(tab))), "screen clear")
+            time.sleep(.15)
+    print(f"engine={'server' if native_vt else 'legacy'} rtt={rtt} n={len(results)} "
+          f"median={statistics.median(results):.1f} p95={sorted(results)[int(.95*len(results))]:.1f}", flush=True)
+
+
+def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare):
     server = binaries / "ongleet-server"
     gui = binaries / "ongleet-gui"
     env = profile(directory / "workspace")
@@ -113,7 +169,23 @@ def check(directory, binaries, use_ssh, processes, native_vt, rtt):
       executable: /bin/sh
       args: ['-c', 'echo $$ > terminal.pid; yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd | head -c 262144; echo headless-ready; read word; echo "$word" > received; exec sleep 600']
 """)
-    if native_vt:
+    if compare:
+        (directory / "echo.py").write_text(r"""
+import os, tty, time
+tty.setraw(0)
+with open("typed","wb",buffering=0) as received:
+    for trial in range(3):
+        os.write(1, f"\x1b[2J\x1b[HREADY{trial}\r\n".encode())
+        for _ in range(30):
+            data = os.read(0, 1)
+            os.write(1, data)
+            received.write(data)
+        while not os.path.exists(f"next{trial}"):
+            time.sleep(.01)
+""")
+        actions.write_text(actions.read_text().split("      args:")[0] +
+                           "      args: ['-c', 'exec python3 echo.py']\n")
+    elif native_vt:
         # Require an actual DSR reply while the desktop is absent.
         (directory / "query.py").write_text(r"""
 import os, re, select, termios, tty
@@ -134,6 +206,12 @@ finally:
         ).replace("262144", "104857600"))
     browser.invoke("create_session", {"name": "Server", "directory": str(directory), "projectId": project})
     browser.js("location.reload()")
+    if compare:
+        wait(lambda: browser.js("return !!document.querySelector('canvas')"), "terminal ready")
+        benchmark(browser,directory,cli,native_vt,rtt)
+        cli("app","quit","--confirm")
+        assert host.wait(timeout=10) == 0
+        return
     pid_file = directory / "terminal.pid"
     wait(pid_file.exists, "server PTY")
     pid = int(pid_file.read_text())
@@ -188,6 +266,7 @@ finally:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--compare", action="store_true")
     parser.add_argument("--rtt", type=int, choices=[20, 50, 100, 200], default=0)
     parser.add_argument("--native-vt", action="store_true")
     parser.add_argument("--ssh", action="store_true")
@@ -196,7 +275,7 @@ if __name__ == "__main__":
     processes = []
     with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
         try:
-            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt)
+            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:
