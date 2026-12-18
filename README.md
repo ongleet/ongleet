@@ -132,15 +132,15 @@ state before retrying an action after a timeout.
 Ongleet uses **Tauri 2, React, TypeScript, Rust, SQLite and Ghostty WASM** through
 pinned `ghostty-web` 0.4.0. Each layer has one role:
 
-| Design                                                            | Benefit                                                                                                                           |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| **Rust owns PTYs and process lifetimes.**                         | Changing tabs does not restart commands. A WebView reload reattaches to existing terminals.                                       |
-| **Ghostty owns terminal parsing and screen state.**               | Shells and interactive terminal agents share a real terminal engine. Hidden tabs process output without painting.                 |
-| **Bounded transport with backpressure.**                          | Terminal output moves through explicit queue and replay limits, keeping buffering bounded during heavy output.                    |
-| **GUI and CLI use separate private local connections.** | People and agents manipulate the same application state, with current-user access checks and no direct CLI database writes.       |
-| **SQLite persists workspace metadata and plugin data.**           | Stable identities, layout and notes survive restart. Archives retain session and tab definitions for 30 days.                     |
-| **Linux cgroups contain managed terminal processes.**             | Confirmed closure cleans up terminal descendants, including ordinary detached children.                                           |
-| **Bundled plugins use a scoped SDK and shared manifests.**        | Configuration schemas and declared interactions are discoverable by agents; plugins share native services and lifecycle handling. |
+| Design                                                     | Benefit                                                                                                                           |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| **Rust owns PTYs and process lifetimes.**                  | Changing tabs does not restart commands. A WebView reload reattaches to existing terminals.                                       |
+| **Ghostty owns terminal parsing and screen state.**        | Shells and interactive terminal agents share a real terminal engine. Hidden tabs process output without painting.                 |
+| **Bounded transport with backpressure.**                   | Terminal output moves through explicit queue and replay limits, keeping buffering bounded during heavy output.                    |
+| **GUI and CLI use separate private local connections.**    | People and agents manipulate the same application state, with current-user access checks and no direct CLI database writes.       |
+| **SQLite persists workspace metadata and plugin data.**    | Stable identities, layout and notes survive restart. Archives retain session and tab definitions for 30 days.                     |
+| **Linux cgroups contain managed terminal processes.**      | Confirmed closure cleans up terminal descendants, including ordinary detached children.                                           |
+| **Bundled plugins use a scoped SDK and shared manifests.** | Configuration schemas and declared interactions are discoverable by agents; plugins share native services and lifecycle handling. |
 
 The desktop uses WebKitGTK rather than shipping Electron. There is no tmux layer
 or persistent daemon. Installed builds bundle their frontend and terminal assets,
@@ -155,6 +155,14 @@ continues reading output during that interval. If a terminal exceeds its 4 MiB
 replay budget, Ongleet warns that the previous screen is unavailable and shows
 new output. Commands waiting for a terminal reply may pause until reconnection.
 After two minutes without a client the server cleans up and exits.
+
+Linux users can try the [experimental native VT build](docs/SERVER.md#experimental-linux-native-vt-build)
+in a separate workspace. Set `ONGLEET_TERMINAL_ENGINE=server` when starting
+that build to keep a Ghostty screen on the server. While the desktop is
+disconnected, use `ongleet tab state 42` or `ongleet tab wait 42 --output ready`
+with your terminal tab ID. After replay overflow, the desktop can recover
+the active screen and up to 2,000 history lines from a bounded snapshot.
+The default build continues to use the replay behavior described above.
 
 Restart can relaunch eligible commands as **new processes**. Archives keep session
 and tab definitions for 30 days, without live processes or terminal checkpoints.

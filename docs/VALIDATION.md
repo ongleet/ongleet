@@ -931,3 +931,12 @@ the following observations. The burst includes Enter and file polling.
 |             50 |           1187 |                 160 |
 |            100 |           1813 |                 309 |
 |            200 |           3100 |                 565 |
+
+A separate Linux host test used a temporary user systemd scope, an
+isolated workspace and native OpenSSH Unix socket forwarding. An
+ordinary SSH session failed to launch the confined PTY. In the user
+scope the server preserved the PID across a 100 MiB detached stream,
+returned the marker through CLI wait and state, restored the connected
+WebKitGTK buffer and accepted the ordered burst. The 8.0 s reconnect
+measurement includes several independent SSH logins for assertions.
+The existing live service was left running.
