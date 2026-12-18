@@ -175,6 +175,8 @@ struct Resources {
 
 pub struct TerminalSession {
     pub id: u64,
+    #[cfg(feature = "native-vt")]
+    pub(crate) engine: Option<native::Worker>,
     pub previous_history: String,
     pub program_status: Arc<Mutex<program_status::Status>>,
     pub watch: Arc<watch::Watch>,
@@ -227,6 +229,11 @@ impl TerminalSession {
         ));
         let cols = launch.cols;
         let rows = launch.rows;
+        #[cfg(feature = "native-vt")]
+        let engine = match std::env::var("ONGLEET_TERMINAL_ENGINE").as_deref() {
+            Ok("server") => Some(native::Worker::start(cols, rows)?),
+            _ => None,
+        };
         let crate::system::TerminalIo {
             mut reader,
             mut writer,
@@ -299,6 +306,8 @@ impl TerminalSession {
         let reader_watch = watch.clone();
         let reaper_watch = watch.clone();
         let status_input = input.clone();
+        #[cfg(feature = "native-vt")]
+        let reader_engine = engine.clone();
         let reader_thread = std::thread::spawn(move || {
             let mut drained = 0usize;
             let (lock, changed) = &*reader_flow;
@@ -360,6 +369,42 @@ impl TerminalSession {
                         if status_changed {
                             if let Some(output) = &state.output {
                                 let _ = output.send(Output::ProgramStatus);
+                            }
+                        }
+                        #[cfg(feature = "native-vt")]
+                        if let Some(engine) = &reader_engine {
+                            let started =
+                                crate::diagnostics::enabled().then(std::time::Instant::now);
+                            match engine.feed(bytes[..n].to_vec()) {
+                                Ok(reply) => {
+                                    // Attached v1 clients answer queries themselves.
+                                    // During replay they suppress all query responses.
+                                    if state.output.is_none() && !reply.is_empty() {
+                                        let (done, _) = mpsc::channel();
+                                        let _ = status_input.try_send(Input {
+                                            bytes: reply,
+                                            enter: false,
+                                            done,
+                                        });
+                                    }
+                                    if state.output.is_none() {
+                                        reader_watch.output();
+                                    }
+                                }
+                                Err(message) => {
+                                    if let Some(output) = &state.output {
+                                        let _ = output.send(Output::Error { message });
+                                    }
+                                    state.ended = true;
+                                    state.dispatch();
+                                    break;
+                                }
+                            }
+                            if let Some(started) = started {
+                                crate::diagnostics::record(format_args!(
+                                    "terminal={id} emulate_us={} bytes={n}",
+                                    started.elapsed().as_micros()
+                                ));
                             }
                         }
                         let record = Record::Data(bytes[..n].to_vec());
@@ -498,6 +543,8 @@ impl TerminalSession {
         });
         Ok(Self {
             id,
+            #[cfg(feature = "native-vt")]
+            engine,
             previous_history: String::new(),
             program_status,
             watch,
@@ -528,6 +575,14 @@ impl TerminalSession {
         if flow.closed {
             return Err("Terminal is stopped".into());
         }
+        let mut restored = None::<(u16, u16, Vec<u8>)>;
+        #[cfg(feature = "native-vt")]
+        if flow.incomplete {
+            if let Some(engine) = &self.engine {
+                let image = engine.restore()?;
+                restored = Some((image.cols, image.rows, image.bytes));
+            }
+        }
         flow.output = Some(output);
         if !self.program_status.lock().unwrap().records().is_empty() {
             let _ = flow.output.as_ref().unwrap().send(Output::ProgramStatus);
@@ -536,7 +591,11 @@ impl TerminalSession {
         flow.acked = flow.sent;
         flow.receipts = 0;
         flow.pending = flow.journal.clone().into();
-        if flow.incomplete {
+        if let Some((cols, rows, bytes)) = restored.take() {
+            flow.pending.push_back(Record::Size(cols, rows));
+            flow.pending
+                .extend(bytes.chunks(CHUNK).map(|part| Record::Data(part.to_vec())));
+        } else if flow.incomplete {
             let _ = flow.output.as_ref().unwrap().send(Output::Error {
                 message: "Previous terminal screen unavailable: the 4 MiB reload replay limit was exceeded. The terminal session is retained; only new output is shown.".into(),
             });
@@ -599,16 +658,20 @@ impl TerminalSession {
         if cols < 2 || rows == 0 || cols > 1000 || rows > 1000 {
             return Err("Terminal dimensions must be 2..1000 columns and 1..1000 rows".into());
         }
+        let mut flow = self.flow.0.lock().map_err(|e| e.to_string())?;
         self.control.resize(cols, rows)?;
-        self.flow
-            .0
-            .lock()
-            .map_err(|e| e.to_string())?
-            .record(Record::Size(cols, rows));
+        #[cfg(feature = "native-vt")]
+        if let Some(engine) = &self.engine {
+            engine.resize(cols, rows)?;
+            if flow.output.is_none() {
+                self.watch.output();
+            }
+        }
+        flow.record(Record::Size(cols, rows));
         Ok(())
     }
 
-    pub fn status(&mut self) -> Result<Status, String> {
+    pub fn status(&self) -> Result<Status, String> {
         Ok(self
             .resources
             .0

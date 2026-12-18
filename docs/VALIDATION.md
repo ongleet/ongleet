@@ -908,3 +908,11 @@ the entire fixture.
 
 These measurements cannot establish key-to-paint latency or a regression
 threshold. Repeat with controlled RTT and matching builds before rollout.
+
+With the optional native VT build, append `--native-vt` to each standalone
+Xvfb command above. The fixture gates 100 MiB on detach, checks the marker
+through headless CLI wait and state, then checks the reattached WebKit
+buffer and ordered keyboard burst. Initial Linux runs reached the marker
+at 94.7 and 96.8 MiB/s and reconnected in 710 and 699 ms (local and
+isolated SSH respectively). Output ran on the server while disconnected.
+The workload differs from the baseline.

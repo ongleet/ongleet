@@ -110,3 +110,13 @@ cache Cargo dependencies and set GHOSTTY_RELEASE_DIR to a directory with
 libghostty-vt-1.0.1.tar.gz and libghostty-vt-1.0.1-deps.tar.gz from
 https://release.files.ghostty.org/libghostty-vt/1.0.1/ . No runtime download
 is required. Preserve the notices in licenses/ghostty when distributing.
+
+For a disposable test profile, launch the feature-enabled server with
+`ONGLEET_TERMINAL_ENGINE=server`. Leaving it unset uses the legacy path.
+The setting applies at PTY creation. The native worker follows PTY reads
+and resizes. When detached, it handles terminal queries and serves
+`tab state` and `tab wait --output`. The connected desktop still uses
+Ghostty WASM and supplies replies. After journal overflow it receives
+a bounded VT export of the active screen and up to 2,000 history lines.
+An export cannot preserve both screen buffers or all partial escape sequences.
+Keep the legacy default until the grid transport and renderer are validated.

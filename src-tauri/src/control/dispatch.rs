@@ -90,7 +90,7 @@ fn wait(
 ) -> Result<Value, RpcError> {
     use crate::control_wait as waits;
     let invalid = |message: &str| RpcError::new("invalid_argument", message);
-    if output.is_some() && !app.connected() {
+    if output.is_some() && !app.connected() && !cfg!(feature = "native-vt") {
         return Err(RpcError::new(
             "unavailable",
             "Terminal screen requires the desktop client",
@@ -152,7 +152,10 @@ pub fn handle(
     app: &crate::server::Host,
     command: Command,
 ) -> Result<(Option<Value>, Effect), RpcError> {
+    let screen = cfg!(feature = "native-vt")
+        && matches!(&command, Command::TabInteraction { operation,.. } if operation=="state");
     if !app.connected()
+        && !screen
         && matches!(
             command,
             Command::Show | Command::TabInteraction { .. } | Command::TabKeys { .. }

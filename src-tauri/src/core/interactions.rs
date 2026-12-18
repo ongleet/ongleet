@@ -221,6 +221,23 @@ pub fn execute(
         if !tab.is_open {
             return Err("Tab unavailable: closed".into());
         }
+        #[cfg(feature = "native-vt")]
+        if !app.connected() && operation == "state" && tab.kind == "terminal" && caller.is_none() {
+            if let Some(terminal) = registry.runtime.terminals.get(&id) {
+                if let Some(engine) = terminal.engine.clone() {
+                    let status = terminal.status()?;
+                    drop(registry);
+                    let lines = args["lines"].as_u64().unwrap_or(100).min(500);
+                    let state = engine.state(lines as usize, status)?;
+                    return Ok(
+                        json!({"tab":identity,"state":state,"responseMs":started.elapsed().as_millis()}),
+                    );
+                }
+            }
+        }
+        if !app.connected() {
+            return Err("Desktop client disconnected".into());
+        }
         let mut readiness = None;
         let attachment = if let Some(provider) = provider {
             if (operation == "state" && !provider.1)

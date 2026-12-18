@@ -55,12 +55,12 @@ PermitTTY no
     return local
 
 
-def check(directory, binaries, use_ssh, processes):
+def check(directory, binaries, use_ssh, processes, native_vt):
     server = binaries / "ongleet-server"
     gui = binaries / "ongleet-gui"
     env = profile(directory / "workspace")
     endpoint = Path(subprocess.check_output([server, "--print-socket"], env=env, text=True).strip())
-    host = subprocess.Popen([server], env=env)
+    host = subprocess.Popen([server], env=dict(env, ONGLEET_TERMINAL_ENGINE="server" if native_vt else "legacy"))
     processes.append(host)
     wait(endpoint.exists, "headless endpoint")
 
@@ -104,6 +104,10 @@ def check(directory, binaries, use_ssh, processes):
       executable: /bin/sh
       args: ['-c', 'echo $$ > terminal.pid; yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd | head -c 262144; echo headless-ready; read word; echo "$word" > received; exec sleep 600']
 """)
+    if native_vt:
+        actions.write_text(actions.read_text().replace(
+            "yes ", "while [ ! -f detached ]; do sleep 0.05; done; yes "
+        ).replace("262144", "104857600"))
     browser.invoke("create_session", {"name": "Server", "directory": str(directory), "projectId": project})
     browser.js("location.reload()")
     pid_file = directory / "terminal.pid"
@@ -117,6 +121,15 @@ def check(directory, binaries, use_ssh, processes):
         browser.request("DELETE", "")
     except RuntimeError:
         pass
+    if native_vt:
+        tab = cli("session", "list")["sessions"][0]["tabs"][0]["id"]
+        started = time.monotonic()
+        (directory / "detached").touch()
+        cli("tab", "wait", str(tab), "--output", "headless-ready", "--timeout", "30")
+        state = cli("tab", "state", str(tab))["state"]["data"]
+        assert "headless-ready" in "\n".join(state["lines"])
+        assert state["totalLines"] <= state["rows"] + 2000
+        print(f"Detached PTY through CLI {100/(time.monotonic()-started):.1f} MiB/s")
     reconnect = time.monotonic()
     attach()
     wait(lambda: browser.js("return !!document.querySelector('canvas')"), "reattached terminal")
@@ -151,13 +164,14 @@ def check(directory, binaries, use_ssh, processes):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--native-vt", action="store_true")
     parser.add_argument("--ssh", action="store_true")
     parser.add_argument("--bin", type=Path, default=Path("src-tauri/target/release"))
     args = parser.parse_args()
     processes = []
     with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
         try:
-            check(Path(root), args.bin.resolve(), args.ssh, processes)
+            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:
