@@ -55,6 +55,10 @@ jobs:
           mkdir "$leaf"
           sudo sh -c 'echo "$1" > "$2/cgroup.procs"' sh "$$" "$leaf"
           mise exec -- cargo test --locked --manifest-path src-tauri/Cargo.toml --all-targets
+      - name: Check browser transport and embedded Linux assets
+        run: |
+          mise exec -- node scripts/check-web-transport.mjs
+          mise exec -- cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features web --lib web::tests
       - name: Test native Ghostty without desktop dependencies
         run: mise exec zig@0.17.1 -- cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features server,native-vt --lib terminal_session::native
       - name: Build bundled native executables

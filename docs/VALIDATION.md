@@ -1050,3 +1050,31 @@ same process after 100 MiB of detached output and accepted new input.
 The pinned renderer test verifies no intermediate paints across 400 writes
 and a complete redraw on release. These checks do not time the compositor
 or establish performance on OVH, Windows or macOS.
+
+## Firefox over SSH, 2026-12-18
+
+The [web acceptance test](SERVER.md#web-validation) uses a separate Linux
+workspace. It checks Host, Origin, a reused link, an invalid WebSocket grant,
+a competing attachment, binary output, PTY input, refusal of shutdown, and
+socket cleanup with a surviving process. Firefox 161 headless opened the
+visible local terminal in 594 ms and reloaded it in 636 ms.
+
+For the remote sample, an isolated OVH service wrote 100 MiB while detached
+and opened Bash. Firefox used an OpenSSH loopback forward to the web socket.
+Tauri under Xvfb forwarded the private desktop socket to the same PTY. With
+adaptive echo enabled, WebDriver delivered 30 distinct printable keys to each
+client. The server screen contained the exact sample after each run. The
+instrumentation in `scripts/web_firefox.py` times the first matching Canvas
+draw call and the first matching draw on the main terminal canvas.
+
+| Client      | Keys/s | Previewed | First draw median | First draw p95 | Main canvas median |
+| ----------- | -----: | --------: | ----------------: | -------------: | -----------------: |
+| Firefox 161 |   30.3 |     25/30 |           13.5 ms |       32.75 ms |            73.5 ms |
+| Tauri       |   30.0 |     28/30 |           10.0 ms |       15.55 ms |            73.0 ms |
+
+Firefox navigation took 2.256 s including selecting the session and 1.490 s
+on reload. Timing ends at a visible ready canvas. The 0.5 ms difference in
+main canvas medians includes scheduling and rendering. This sample cannot
+isolate transport overhead or certify sustained throughput, Codex behavior,
+or physical display latency. The production smoke test only started and
+closed the gateway, leaving the active server and workspace untouched.

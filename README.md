@@ -159,6 +159,7 @@ or persistent daemon. Installed builds bundle their frontend and terminal assets
 with no Node or Vite runtime requirement.
 
 For a persistent workspace, use the [standalone server](docs/SERVER.md).
+Open it in [Firefox over SSH](docs/SERVER.md#firefox-over-ssh) from a computer with OpenSSH and no Ongleet installation.
 Start a [named SSH profile](docs/SERVER.md#ssh-profiles) with
 `ongleet-gui --profile work`. The desktop opens and closes its own SSH
 tunnel. Local launch and existing forwarded sockets remain available.

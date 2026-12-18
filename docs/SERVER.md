@@ -7,16 +7,19 @@ Use matching client and server builds. One desktop can attach at a time.
 
 ## Build and run
 
-From the repository root, build the server and its CLI companions with Rust
-and the native build toolchain. The build reads the bundled plugin manifests
-from the checkout. It needs no Node, Tauri, GTK or WebKit installation.
+Build the Linux web package from a clean checkout. Node and Zig are build
+dependencies. The deployed executables require neither Node nor a graphical
+runtime. Vite empties and rebuilds `dist` before Cargo embeds it. For a minimal
+headless build skip npm, use `--features server` and omit Zig and the web steps.
 
 ```sh
-mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --release --locked \
-  --no-default-features --features server \
+mise exec -- npm ci
+mise exec -- npm run build
+mise exec zig@0.17.1 -- cargo build --manifest-path src-tauri/Cargo.toml --release --locked \
+  --no-default-features --features web,native-vt \
   --bin ongleet-server --bin ongleet --bin ong-codex --bin ong-claude
 cd src-tauri/target/release
-tar -czf ongleet-server-linux-x86_64.tar.gz ongleet-server ongleet ong-codex ong-claude
+tar -czf ongleet-server-linux-x86_64.tar.gz ongleet-server ongleet ong-codex ong-claude -C ../../.. licenses/ghostty
 ```
 
 Copy the archive to a compatible Linux x86-64 host. Extract the four binaries
@@ -37,6 +40,65 @@ shell on the server, use `./ongleet-server --print-socket` to print the expected
 address without starting a second instance. Run `./ongleet app status` to
 check the live server and `./ongleet app quit --confirm` to stop it and its PTYs.
 The CLI always targets the workspace on the machine where the CLI runs.
+
+## Firefox over SSH
+
+Start the standalone service independently. For native screen restoration set
+`ONGLEET_TERMINAL_ENGINE=server` on that service. The browser gateway runs
+only for the lifetime of the foreground SSH command. Check the socket path once
+for the target account and workspace.
+
+```sh
+ssh ovh2 '~/.local/bin/ongleet-server --print-web-socket'
+```
+
+With UID 1001 and the default data directory, run the following locally.
+
+```sh
+ssh -T -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:8765:/run/user/1001/ongleet-web.sock \
+  ovh2 '~/.local/bin/ongleet-server --web-session'
+```
+
+Use the printed link in Firefox. Keep the terminal open. Enter prints a fresh
+two-minute, single-use link. Reload the existing tab to reuse its session.
+A successful new exchange replaces the previous reload credential. Close the
+other client before retrying a busy workspace. Ctrl+C ends the tunnel and
+invalidates browser access. PTYs continue on the standalone service.
+
+Use the exact loopback address. For another local port change both the forward
+and the remote command, e.g. `--web-session --port 9876`. SSH must allow Unix
+socket forwarding. Keep stdin open and avoid SSH multiplexing that could leave
+a forward behind. An optional local shell alias using an existing SSH host is
+
+```sh
+alias ongleet-web='ssh -T -o ExitOnForwardFailure=yes -L 127.0.0.1:8765:/run/user/1001/ongleet-web.sock ovh2 "~/.local/bin/ongleet-server --web-session"'
+```
+
+Treat links as secrets. Use a trusted browser profile and a dedicated local
+port. The page removes the fragment and exchanges it for an in-memory server
+grant stored in the tab's sessionStorage. The gateway checks Host and Origin,
+restricts HTTP assets to the bundled page and assets, and requires the grant
+during WebSocket upgrade. Only bundled plugins load. Native window actions,
+external applications and local file opening are unavailable. Use the remote
+picker and browser clipboard. Click **SSH · Web** to request notifications.
+
+If the tab stops sending messages for 60 seconds the gateway detaches it.
+Inspect the terminal before repeating any input. The client never resends
+unconfirmed keystrokes. Unsaved editor content stays in the open page during
+a disconnect. Copy drafts before reloading or replacing the tab.
+
+### Web validation
+
+After building the package, run these checks on Linux. The integration test
+uses an isolated workspace with Python websockets 15 or newer. The optional
+browser step uses Firefox, geckodriver and socat on loopback ports 18444 and 18765. Run it in the user's delegated cgroup.
+
+```sh
+mise exec -- node scripts/check-web-transport.mjs
+mise exec -- cargo test --locked --manifest-path src-tauri/Cargo.toml --no-default-features --features web --lib web::tests
+CHECK_FIREFOX=1 systemd-run --user --scope -p Delegate=yes python3 scripts/check-web.py
+```
 
 ## SSH profiles
 
