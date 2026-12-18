@@ -890,3 +890,21 @@ scoped PR credentials and Quit/restart validation passed all four scenarios:
 processes. Frontend build, SDK settings/refresh queue and terminal history/reuse
 checks passed. This evidence covers the refactor's exercised paths; the wider
 platform and physical-input gates remain open.
+
+## Terminal migration baseline (2026-12-18)
+
+Local annotated tag `pre-server-terminal-emulation` points to c39ea56.
+The standalone fixture starts a new WebKitGTK session under Xvfb, waits
+for a marker after 256 KiB via CLI, then types a 30-character burst and
+Enter. Times include WebDriver, process startup and polling. These are
+single runs with existing release binaries, without embedded revision
+verification. CPU and maximum RSS come from separate GNU time runs of
+the entire fixture.
+
+| Transport | Reconnect to marker | Burst to file | User/system seconds | Max RSS KiB |
+| --- | ---: | ---: | ---: | ---: |
+| Unix socket | 2244 ms | 58 ms | 1.89/0.64 | 193368 |
+| Isolated SSH relay | 1820 ms | 59 ms | 1.74/0.57 | 193796 |
+
+These measurements cannot establish key-to-paint latency or a regression
+threshold. Repeat with controlled RTT and matching builds before rollout.

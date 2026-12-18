@@ -244,6 +244,7 @@ impl TerminalSession {
         let (input, pending_input) = mpsc::sync_channel::<Input>(1);
         let writer_thread = std::thread::spawn(move || {
             while let Ok(request) = pending_input.recv() {
+                let started = crate::diagnostics::enabled().then(std::time::Instant::now);
                 let result = (|| {
                     let mut bytes = request.bytes.as_slice();
                     let mut submit = request.enter;
@@ -277,6 +278,13 @@ impl TerminalSession {
                     }
                     Ok(())
                 })();
+                if let Some(started) = started {
+                    crate::diagnostics::record(format_args!(
+                        "terminal={id} write_us={} success={}",
+                        started.elapsed().as_micros(),
+                        result.is_ok()
+                    ));
+                }
                 let _ = request.done.send(result);
             }
         });

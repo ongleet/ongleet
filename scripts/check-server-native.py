@@ -8,6 +8,7 @@ import shlex
 import socket
 import subprocess
 import tempfile
+import time
 
 spec = importlib.util.spec_from_file_location("native", Path(__file__).with_name("check-native.py"))
 native = importlib.util.module_from_spec(spec)
@@ -116,6 +117,7 @@ def check(directory, binaries, use_ssh, processes):
         browser.request("DELETE", "")
     except RuntimeError:
         pass
+    reconnect = time.monotonic()
     attach()
     wait(lambda: browser.js("return !!document.querySelector('canvas')"), "reattached terminal")
     assert int(pid_file.read_text()) == pid
@@ -132,9 +134,12 @@ def check(directory, binaries, use_ssh, processes):
                                 env=env, capture_output=True, text=True)
         return result.returncode == 0 and "headless-ready" in result.stdout
     wait(restored, "replayed terminal marker", timeout=30)
+    restored_at = time.monotonic()
     browser.keys("orderedkeyboardburst1234567890\n")
     received = directory / "received"
     wait(lambda: received.exists() and received.read_text().strip() == "orderedkeyboardburst1234567890", "ordered PTY input")
+    print(f"Reconnect through CLI marker {(restored_at - reconnect)*1000:.1f} ms, "
+          f"keyboard burst through PTY file {(time.monotonic()-restored_at)*1000:.1f} ms")
     if use_ssh:
         assert not (Path(desktop["XDG_DATA_HOME"]) / "ongleet/workspaces.sqlite3").exists()
     cli("app", "quit", "--confirm")
