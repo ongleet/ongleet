@@ -123,8 +123,19 @@ def run(args):
             config.parent.mkdir(parents=True, exist_ok=True)
             child_file = directory / "child.pid"
             program = f"import os,time,subprocess,sys; child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(600)'],start_new_session=True);open({str(child_file)!r},'w').write(str(child.pid));open({str(pid_file)!r},'w').write(str(os.getpid()));time.sleep(600)"
+            if args.reconnect or args.server_crash:
+                program = program.removesuffix("time.sleep(600)") + """
+import pathlib
+os.write(1, b'\\x1b[?1049h\\x1b[2J\\x1b[Hfull-screen')
+while not pathlib.Path('flood').exists():
+    time.sleep(.05)
+for _ in range(1280):
+    os.write(1, b'x' * 4096)
+pathlib.Path('drained').touch()
+time.sleep(600)
+"""
             config.write_text("actions:\n  - id: sleeper\n    name: Sleeper\n    kind: terminal\n    config:\n      executable: /usr/bin/python3\n      args: " + json.dumps(["-c", program]) + "\n")
-            client.invoke("create_session", {"name": "Close test", "directory": str(directory), "projectId": project})
+            snapshot = client.invoke("create_session", {"name": "Close test", "directory": str(directory), "projectId": project})
             client.js("location.reload()")
             wait_for(pid_file.exists, "real terminal process")
             terminal_pid = int(pid_file.read_text())
@@ -139,6 +150,54 @@ def run(args):
 
             child_pid = int(child_file.read_text())
             terminal_pids.extend([terminal_pid, child_pid])
+            if args.reconnect or args.server_crash:
+                tab = str(snapshot["sessions"][-1]["tabs"][0]["id"])
+
+                def screen_ready():
+                    state = cli("tab", "state", tab, check=False)
+                    return state.returncode == 0 and "full-screen" in state.stdout
+
+                wait_for(screen_ready, "initial alternate screen")
+                if args.server_crash:
+                    children = Path(f"/proc/{pid}/task/{pid}/children").read_text().split()
+                    server, = [int(child) for child in children if b"--server" in Path(f"/proc/{child}/cmdline").read_bytes().split(b"\0")]
+                    os.kill(server, signal.SIGKILL)
+                    wait_for(lambda: not alive(terminal_pid) and not alive(child_pid), "watchdog cleanup")
+                    mark("Watchdog cleaned up terminal and detached child after server crash")
+                    return
+                for attempt in range(3):
+                    started = time.monotonic()
+                    os.kill(pid, signal.SIGKILL)
+                    wait_for(lambda: not cli("app", "status")["visible"], "client loss")
+                    server = cli("app", "status")["pid"]
+                    assert server != pid and alive(server) and alive(terminal_pid)
+                    assert cli("tab", "state", tab, check=False).returncode != 0
+                    if attempt == 2:
+                        wait_for(lambda: not alive(server), "grace timeout", timeout=135)
+                        elapsed = time.monotonic() - started
+                        assert 119 <= elapsed <= 130 and not alive(terminal_pid) and not alive(child_pid)
+                        mark(f"Server and PTY cleanup after {elapsed:.1f} seconds")
+                        return
+                    if attempt == 1:
+                        (directory / 'flood').touch()
+                        wait_for((directory / 'drained').exists, "5 MiB disconnected output")
+                    try:
+                        client.request("DELETE", "")
+                    except RuntimeError:
+                        pass
+                    client.session = None
+                    response = client.request("POST", "/session", {"capabilities": {"alwaysMatch": {
+                        "webkitgtk:browserOptions": {"binary": args.application}}}}, session=False)
+                    client.session = response["sessionId"]
+                    wait_for(lambda: client.js("return !!document.querySelector('canvas')"), "restored terminal")
+                    pid = cli("app", "status")["pid"]
+                    application_pids.append(pid)
+                    assert pid != server and alive(terminal_pid) and int(pid_file.read_text()) == terminal_pid
+                    if attempt == 0:
+                        wait_for(screen_ready, "replayed alternate screen")
+                    else:
+                        wait_for(lambda: client.js("return document.body.innerText.includes('4 MiB reload replay limit')"), "replay overflow warning")
+                    mark("Same PTY after client crash and " + ("5 MiB flood" if attempt else "alternate screen"))
             wait_for(lambda: client.js('return !!document.querySelector(arguments[0])', '[aria-label="Close window"]:not(:disabled)'), 'cross enabled')
             warning = 'dialog[aria-label="Confirm action"][open]'
             def dismiss_confirmation(choice):
@@ -231,4 +290,6 @@ if __name__ == "__main__":
     parser.add_argument("--cli", required=True)
     parser.add_argument("--driver", required=True)
     parser.add_argument("--xvfb", required=True)
+    parser.add_argument("--server-crash", action="store_true")
+    parser.add_argument("--reconnect", action="store_true")
     run(parser.parse_args())
