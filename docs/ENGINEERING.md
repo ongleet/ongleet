@@ -117,15 +117,27 @@ bytes, bounded queues and ACK backpressure until frontend consumption. Hidden
 terminals must consume output without animation frames. Idle terminals must not
 run recurring render frames or frontend status polls. Sustained output paints at most
 30 times per second. Selection, hover, scroll and visibility changes bypass the
-delay. The first small response (up to 512 bytes within 250 ms of a short input)
-can also use the next frame, retaining dirty-row rendering. Parsing and ACK backpressure remain synchronous.
+delay. Each short input allows one small response (up to 512 bytes within
+250 ms) to use the next frame, retaining dirty-row rendering. Keep up to
+eight timestamps and clear them on bulk output or visibility changes.
+Parsing and ACK backpressure remain synchronous.
 
 Forwarded clients request a sliding window of eight PTY records. Each record
 still requires its own ACK after parsing. Only contiguous ACKs release capacity.
 Reattachment resets outstanding receipts and preserves monotonic sequence IDs.
-Local clients keep one record in flight. Keyboard text queued during a write
-is batched in order within the 8 KiB write and 64 KiB queue limits. Enter
-and escape sequences remain separate. No input is echoed speculatively.
+Local clients keep one output record in flight. On attach the optional
+`inputGeneration` field enables up to eight concurrent keyboard requests.
+Older clients and servers retain one outstanding write. The frontend
+limits pending and queued bytes together to 64 KiB, with up to 8 KiB per
+request. Enter and escape sequences wait for earlier text to complete.
+
+Each numbered request waits outside the registry lock for its turn in
+`terminal_session/input.rs`. Only the next sequence may enter the PTY writer.
+Its completion acknowledges all writes through that sequence. Duplicates,
+old generations and sequences outside the window are rejected. A write
+failure or five seconds waiting for a predecessor invalidates the input
+stream. Reattach to start a new generation. Input is never retransmitted
+or echoed speculatively. CLI and agent writes retain their existing paths.
 
 Pinned Ghostty adapters replace private `startRenderLoop` and detach
 `SelectionManager.boundClickHandler` to preserve selections after outside clicks.

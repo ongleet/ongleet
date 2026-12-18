@@ -20,7 +20,9 @@ export function prepareTerminalRendering(term: Terminal, visible: () => boolean)
   const outputInterval = 1000 / 30;
   let disposed = false;
   let fullRedraw = false;
-  let echoDeadline = -Infinity;
+  // The keyboard may be up to eight writes ahead of the visible screen.
+  // Keep only timestamps. Expiry needs no recurring timer or idle frame.
+  const echoes: number[] = [];
   const invalidate = (forceAll = false, immediate = forceAll) => {
     if (disposed) return;
     fullRedraw ||= forceAll;
@@ -64,17 +66,18 @@ export function prepareTerminalRendering(term: Terminal, visible: () => boolean)
       internals.lastCursorY = cursor.y;
       internals.cursorMoveEmitter.fire();
     }
-    // Give the first small response to a keystroke the next frame, keeping
-    // dirty-row rendering and the normal cap for sustained output.
-    const echo = args[0].length <= 512 && performance.now() <= echoDeadline;
-    echoDeadline = -Infinity;
-    invalidate(false, echo);
+    const now = performance.now();
+    while (echoes.length && echoes[0] < now) echoes.shift();
+    if (args[0].length > 512) echoes.length = 0;
+    invalidate(false, echoes.shift() !== undefined);
   };
   const subscriptions: { dispose(): void }[] = [];
   return {
     invalidate,
     expectEcho() {
-      echoDeadline = performance.now() + 250;
+      if (!visible() || disposed) return;
+      if (echoes.length === 8) echoes.shift();
+      echoes.push(performance.now() + 250);
     },
     opened() {
       const renderer = term.renderer;
@@ -97,6 +100,7 @@ export function prepareTerminalRendering(term: Terminal, visible: () => boolean)
       invalidate(true);
     },
     visibilityChanged() {
+      echoes.length = 0;
       if (timer !== undefined) clearTimeout(timer);
       timer = undefined;
       if (frame !== undefined) cancelAnimationFrame(frame);

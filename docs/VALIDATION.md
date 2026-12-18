@@ -940,3 +940,37 @@ returned the marker through CLI wait and state, restored the connected
 WebKitGTK buffer and accepted the ordered burst. The 8.0 s reconnect
 measurement includes several independent SSH logins for assertions.
 The existing live service was left running.
+
+## Keyboard to Canvas comparison (2026-12-18)
+
+Run `xvfb-run -a python3 scripts/check-server-native.py --compare --native-vt --rtt 50`.
+Omit `--native-vt` for the legacy engine or `--rtt 50` for local Unix IPC.
+The disposable PTY program echoes one byte at a time in raw mode. WebDriver
+sends three series of 30 distinct characters at 30/s. The fixture checks
+the bytes received after every series. In the isolated WebView it times
+each keydown through the first matching Canvas fillText call. This excludes
+compositor presentation and keyboard hardware. No predictive text is used.
+
+Median / p95 in milliseconds, 90 samples per cell. The baseline uses
+c91f153. Both versions use binary PTY output and the WASM renderer.
+The final version pipelines input and schedules a frame for each of up
+to eight outstanding short echoes. The OVH run used separate disposable
+workspaces on one server via OpenSSH Unix forwarding and the same echo
+program. The two versions ran sequentially, so network variation remains
+a source of uncertainty.
+
+| Path       | Legacy before | Legacy after | Native before | Native after |
+| ---------- | ------------: | -----------: | ------------: | -----------: |
+| Local      |     11.5 / 19 |      12 / 19 |       13 / 20 |      11 / 18 |
+| 20 ms RTT  |       32 / 41 |      31 / 40 |       33 / 41 |      30 / 40 |
+| 50 ms RTT  |    87.5 / 115 |      62 / 70 |      88 / 117 |      62 / 71 |
+| 100 ms RTT |   160.5 / 208 |    113 / 120 |   161.5 / 214 |    114 / 121 |
+| 200 ms RTT |   307.5 / 402 |    212 / 220 |   309.5 / 405 |    212 / 220 |
+| OVH        |             — |            — |      82 / 107 |      55 / 64 |
+
+With only the input change, native p95 at 200 ms was 242 ms. Scheduling
+the remaining responses independently brought it to 220 ms. Both mixed
+client/server version pairs passed the isolated SSH recovery fixture with
+100 MiB of detached output. The real OVH timing test covers simple echo.
+Interactive agent redraws, alternate screens and macOS/Windows remain
+separate validation targets.

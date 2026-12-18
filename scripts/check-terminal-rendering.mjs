@@ -147,6 +147,25 @@ try {
   assert.equal(timers.size, 1, 'Only the first response bypasses the cap');
   renderer.setHoveredLinkRange(null);
   assert.equal(timers.size, 0, 'Interactions bypass the output delay');
+  flush();
+  for (let i = 0; i < 9; i++) rendering.expectEcho();
+  for (let i = 0; i < 8; i++) {
+    term.write(new TextEncoder().encode('x'));
+    assert.equal(frames.size, 1, 'Each outstanding echo gets the next frame');
+    flush();
+  }
+  term.write(new TextEncoder().encode('x'));
+  assert.equal(timers.size, 1, 'Echo allowance stops at the window boundary');
+  rendering.expectEcho();
+  advance(251);
+  flush();
+  term.write(new TextEncoder().encode('x'));
+  assert.equal(timers.size, 1, 'Unused echo expires');
+  rendering.expectEcho();
+  term.write(new TextEncoder().encode('x'.repeat(513)));
+  assert.equal(timers.size, 1, 'Bulk output keeps its normal refresh interval');
+  term.write(new TextEncoder().encode('x'));
+  assert.equal(timers.size, 1, 'Bulk output clears the echo window');
   rendering.dispose();
   assert.equal(frames.size, 0, 'Disposal cancels pending drawing');
   assert.equal(listeners.size, 0);
