@@ -1,3 +1,4 @@
+import { EchoSetting } from './EchoSetting';
 import { t } from '../../../i18n';
 import { TabPanel } from '../../../components/Controls';
 import { useSdk, useTabInteractions, SdkError } from '../../../sdk';
@@ -77,6 +78,7 @@ export function TerminalContent({
       },
       report,
       sdk,
+      (tab.config as { executable?: string } | null)?.executable,
     );
     frontend.current = terminal;
     // Reconnect live/exited sessions after a WebView reload. Only eligible
@@ -154,6 +156,7 @@ export function TerminalContent({
                 ? t('Running')
                 : t('Stopped')}
         </span>
+        <EchoSetting key={tab.id} frontend={frontend} report={report} />
         <span>{t('Ctrl+Shift+C / V: copy / paste')}</span>
         <span>{t('Arrow keys on tab bar: navigate tabs')}</span>
       </footer>

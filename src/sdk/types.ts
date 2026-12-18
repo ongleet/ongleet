@@ -17,6 +17,7 @@ export type PtyOutput =
   | { type: 'ready'; seq: number }
   | { type: 'exit'; code: number }
   | { type: 'programStatus' }
+  | { type: 'inputPrivacy'; private: boolean }
   | { type: 'eof' }
   | { type: 'error'; message: string };
 export type Attachment = {

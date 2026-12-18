@@ -418,7 +418,13 @@ export function createSdk(id: number, setTitle: (title: string | null) => void) 
         output.onmessage = (event) => {
           if (!disposed) receive(event);
         };
-        return native<Attachment | null>('sdk_pty_connect', { id, attachment, ...options, output });
+        return native<Attachment | null>('sdk_pty_connect', {
+          id,
+          attachment,
+          ...options,
+          output,
+          inputPrivacy: true,
+        });
       },
       acknowledge: (runtimeId: number, seq: number) => pty<void>('acknowledge', { runtimeId, seq }),
       programStatusChanged: (runtimeId: number) => pty<void>('programStatusChanged', { runtimeId }),

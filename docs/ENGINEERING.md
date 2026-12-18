@@ -136,8 +136,22 @@ Each numbered request waits outside the registry lock for its turn in
 Its completion acknowledges all writes through that sequence. Duplicates,
 old generations and sequences outside the window are rejected. A write
 failure or five seconds waiting for a predecessor invalidates the input
-stream. Reattach to start a new generation. Input is never retransmitted
-or echoed speculatively. CLI and agent writes retain their existing paths.
+stream. Reattach to start a new generation. Input is never retransmitted.
+CLI and agent writes retain their existing paths.
+
+The optional predictive echo canvas observes matching keyboard and data
+events. Only parsed Ghostty cells and cursor advancement confirm characters.
+Three consecutive matches with a median above 30 ms enable previews at
+a blank suffix. At most 128 unconfirmed single-cell characters are tracked
+for one second from the oldest pending key. Divergence, mode or cursor
+changes, scrolling, focus loss and replay clear the overlay. The terminal
+plugin saves only the mode in its tab namespace. The preview never enters
+the parser, selection, history, CLI or tab storage.
+
+On supported Unix PTYs, opted-in clients receive live canonical no-echo
+changes. Prompt heuristics add a second guard. Raw applications can hide
+input without any unambiguous signal. Full-screen and mouse-tracking modes
+are excluded except for the recognized input line in a configured Codex tab.
 
 Pinned Ghostty adapters replace private `startRenderLoop` and detach
 `SelectionManager.boundClickHandler` to preserve selections after outside clicks.

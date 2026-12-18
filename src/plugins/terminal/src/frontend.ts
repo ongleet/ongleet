@@ -14,6 +14,7 @@ import {
   UrlRegexProvider,
 } from 'ghostty-web';
 import wasmUrl from 'ghostty-web/ghostty-vt.wasm?url';
+import { EchoOverlay } from './predictive-echo';
 import { TerminalInputQueue } from './input-queue';
 import { encodeKeys } from './keys';
 import { consumeOutput, initializeTerminal, SCROLLBACK_LINES } from '../../../byte-transport';
@@ -47,6 +48,9 @@ export class TerminalFrontend {
   private id?: number;
   private rendering?: ReturnType<typeof prepareTerminalRendering>;
   private inputQueue?: TerminalInputQueue;
+  private predictive = false;
+  private privateInput = false;
+  private echo?: EchoOverlay;
   private pasting = false;
   private visible = true;
   private fitVisible?: () => void;
@@ -62,6 +66,7 @@ export class TerminalFrontend {
     private changed: (status: ProcessStatus | null) => void,
     private error: (error: unknown) => void,
     private sdk: PluginSdk,
+    private executable?: string,
   ) {
     TerminalFrontend.instances.add(this);
     document.addEventListener('visibilitychange', this.visibilityChanged);
@@ -89,7 +94,19 @@ export class TerminalFrontend {
 
   private visibilityChanged = () => this.setVisible(this.visible);
 
+  focus() {
+    if (this.visible && !this.disposed) this.term?.focus();
+  }
+
+  setPredictiveEcho(enabled: boolean) {
+    this.predictive = enabled;
+    if (!enabled) this.echo?.reset();
+  }
+
+  private resetEcho = () => this.echo?.reset();
+
   setVisible(visible: boolean) {
+    this.resetEcho();
     const becameVisible = visible && !this.visible;
     this.visible = visible;
     this.rendering?.visibilityChanged();
@@ -138,9 +155,38 @@ export class TerminalFrontend {
     this.rendering = prepareTerminalRendering(term, () => this.visible && !document.hidden);
     term.open(this.host);
     this.rendering.opened();
+    this.privateInput = false;
+    this.echo = new EchoOverlay(term, this.host, this.executable);
+    const cancelEvents = ['focusout', 'pointerdown', 'wheel', 'compositionstart'];
+    for (const event of cancelEvents) this.host.addEventListener(event, this.resetEcho, true);
+    window.addEventListener('blur', this.resetEcho);
+    this.subscriptions.push(
+      {
+        dispose: () => {
+          for (const event of cancelEvents)
+            this.host.removeEventListener(event, this.resetEcho, true);
+          window.removeEventListener('blur', this.resetEcho);
+        },
+      },
+      term.onScroll(this.resetEcho),
+      term.onSelectionChange(this.resetEcho),
+      term.onKey(({ domEvent }) => {
+        if (
+          this.predictive &&
+          !this.privateInput &&
+          !this.replaying &&
+          this.visible &&
+          !document.hidden &&
+          this.id !== undefined &&
+          !this.pasting
+        )
+          this.echo?.keydown(domEvent);
+      }),
+    );
     // Pinned 0.4.0 only warns on options.theme assignment. Its renderer supports
     // decoration updates; WASM cell RGB/ANSI colors remain launch-time values.
     const unsubscribeTheme = this.sdk.theme.subscribe(() => {
+      this.resetEcho();
       term.options.theme = this.sdk.theme.getSnapshot().terminal.terminal;
       term.renderer?.setTheme(term.options.theme!);
       this.rendering?.invalidate(true);
@@ -275,10 +321,20 @@ export class TerminalFrontend {
       term.onData((text) => {
         if (!this.replaying && text.length <= 16) this.rendering?.expectEcho();
         this.send(text);
+        if (
+          this.predictive &&
+          !this.privateInput &&
+          !this.replaying &&
+          !this.pasting &&
+          this.visible &&
+          !document.hidden
+        )
+          this.echo?.input(text);
       }),
     );
     this.subscriptions.push(
       term.onResize(({ cols, rows }) => {
+        this.resetEcho();
         if (this.id !== undefined && !this.replaying) {
           this.history?.changed();
           void this.sdk.pty.resize(this.id!, cols, rows).catch(this.error);
@@ -352,12 +408,16 @@ export class TerminalFrontend {
       void (async () => {
         const id = await started;
         if (id === undefined || this.id !== id || this.term !== term || this.disposed) return;
-        if (event.type === 'programStatus') {
+        if (event.type === 'inputPrivacy') {
+          this.privateInput = event.private;
+          this.resetEcho();
+        } else if (event.type === 'programStatus') {
           await refreshProgramStatus(id);
         } else if (event.type === 'data') {
           // Preserve byte boundaries all the way into Ghostty's stateful VT
           // parser. Never decode each PTY chunk as an independent UTF-8 string.
           terminalOsc.write(event.bytes);
+          if (this.predictive && !this.replaying) this.echo?.output();
           if (!this.replaying) this.history?.changed();
           // 0.4.0 parses synchronously; its write callback waits for rAF, which
           // can stop in a hidden window. ACK parsing, not painting.
@@ -374,12 +434,15 @@ export class TerminalFrontend {
           await this.sdk.pty.acknowledge(id, event.seq);
           finishReplay();
         } else if (event.type === 'exit') {
+          this.resetEcho();
           // Reconcile restart eligibility and Codex tags once, on actual exit.
           const status = await this.sdk.pty.status(id);
           if (this.id === id && this.term === term && !this.disposed) this.changed(status);
         } else if (event.type === 'eof') {
+          this.resetEcho();
           await this.saveHistory();
         } else if (event.type === 'error') {
+          this.resetEcho();
           replayError = new Error(event.message);
           finishReplay();
           this.error(event.message);
@@ -427,7 +490,10 @@ export class TerminalFrontend {
         this.inputQueue?.dispose();
         this.inputQueue = new TerminalInputQueue(
           (bytes, seq) => this.sdk.pty.input(connection.id, bytes, connection.inputGeneration, seq),
-          this.error,
+          (error) => {
+            this.resetEcho();
+            this.error(error);
+          },
           connection.inputGeneration !== undefined,
         );
         if (!this.replaying) this.history?.changed();
@@ -500,6 +566,7 @@ export class TerminalFrontend {
   }
 
   async paste(selection: 'clipboard' | 'primary' = 'clipboard') {
+    this.resetEcho();
     const term = this.term;
     const id = this.id;
     if (!term || id === undefined || this.replaying || this.pasting) return;
@@ -559,6 +626,7 @@ export class TerminalFrontend {
   }
 
   async sendText(text: string, enter = false) {
+    this.resetEcho();
     if (this.id === undefined || this.replaying || this.disposed)
       throw new SdkError('unavailable', 'Terminal unavailable');
     await this.sdk.pty.sendText(this.id, text, {
@@ -574,6 +642,7 @@ export class TerminalFrontend {
    * startup gating: interrupts and setup prompts must stay reachable.
    */
   async sendKeys(keys: unknown) {
+    this.resetEcho();
     if (this.id === undefined || this.replaying || this.disposed || !this.term)
       throw new SdkError('unavailable', 'Terminal unavailable');
     const encoded = encodeKeys(keys, { applicationCursor: this.term.getMode(1) });
@@ -609,6 +678,8 @@ export class TerminalFrontend {
   }
 
   private disposeEmulator() {
+    this.resetEcho();
+    this.echo = undefined;
     this.inputQueue?.dispose();
     this.inputQueue = undefined;
     this.history?.dispose();

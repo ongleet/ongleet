@@ -386,6 +386,20 @@ label {
   background: var(--errorBackground);
   overflow-wrap: anywhere;
 }
+.terminal-echo {
+  position: absolute;
+  pointer-events: none;
+}
+.terminal-echo-setting {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.terminal-echo-setting select {
+  font: inherit;
+  width: auto;
+  padding: 2px 6px;
+}
 .plugin-statusbar {
   flex-shrink: 0;
   flex-wrap: wrap;

@@ -974,3 +974,34 @@ client/server version pairs passed the isolated SSH recovery fixture with
 100 MiB of detached output. The real OVH timing test covers simple echo.
 Interactive agent redraws, alternate screens and macOS/Windows remain
 separate validation targets.
+
+### Adaptive predictive echo (Linux, 2026-12-18)
+
+Run `xvfb-run -a python3 scripts/check-server-native.py --native-vt --predictive --rtt 50`
+with release binaries. The isolated WebKitGTK fixture checks default-off,
+cancellation, opt-in and reload, then types three series of 30 keys at 30/s.
+It times keydown to the first Canvas text draw and the confirmed draw
+within the same run. This excludes hardware input and compositor latency.
+The OVH trial used a separate instance through SSH with no simulated delay.
+
+| Connection | First draw median / p95 (ms) | Confirmed median / p95 (ms) | Previews | Preview median / p95 (ms) |
+| ---------- | ---------------------------: | --------------------------: | -------: | ------------------------: |
+| Local      |                      12 / 19 |                     12 / 19 |        0 |                         — |
+| 50 ms RTT  |                       8 / 65 |                     62 / 70 |       78 |                    8 / 14 |
+| 100 ms RTT |                     11 / 118 |                   114 / 120 |       81 |                   10 / 53 |
+| 200 ms RTT |                     11 / 212 |                   212 / 221 |       81 |                  10 / 144 |
+| OVH        |                     9.5 / 61 |                     56 / 64 |       81 |                    9 / 17 |
+
+Observation delays the first characters of each series. Keys already in
+flight when confidence reaches three can miss the 33 ms preview p95 goal
+at high RTT. At 50 and 100 ms the fixture also held an unconfirmed key,
+verified its absence from CLI state, displayed different output and checked
+that the overlay cleared. A canonical no-echo fixture suppressed previews
+even when the test application painted matching characters itself.
+
+Separate isolated WebKitGTK trials with 50 ms simulated RTT typed 20
+lowercase characters without submitting them. Bash previewed 17 and a
+directly launched Codex composer previewed 16 on its alternate screen.
+Both final input lines matched. This does not cover multiline editing,
+agent suggestions or agent restoration. Claude did not reach a verified
+input prompt. Zsh, macOS and Windows still need interactive validation.

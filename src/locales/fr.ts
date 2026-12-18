@@ -542,6 +542,14 @@ export const fr: Record<string, string> = {
   'Terminal startup is taking longer than expected. Other tabs and sessions remain available.':
     'Le démarrage du terminal prend plus de temps que prévu. Les autres onglets et sessions restent disponibles.',
   'Starting terminal…': 'Démarrage du terminal…',
+  'Predictive echo': 'Écho prédictif',
+  Adaptive: 'Adaptatif',
+  'Enable predictive echo?': 'Activer l’écho prédictif ?',
+  'When responses are slow, this tab can show typed characters before the program confirms them.':
+    'Quand les réponses sont lentes, cet onglet peut afficher les caractères saisis avant que le programme les confirme.',
+  'Some programs can hide input without warning. Predictive echo may briefly reveal passwords or other secrets. Leave it off for confidential input.':
+    'Certains programmes peuvent masquer la saisie sans le signaler. L’écho prédictif peut révéler brièvement des mots de passe ou d’autres secrets. Laissez-le désactivé pour toute saisie confidentielle.',
+  'Enable for this tab': 'Activer pour cet onglet',
   'Terminal status': 'État du terminal',
   'Starting…': 'Démarrage…',
   Running: 'En cours',

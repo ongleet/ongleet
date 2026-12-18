@@ -56,7 +56,7 @@ PermitTTY no
     return local
 
 
-def benchmark(browser, directory, cli, native_vt, rtt):
+def benchmark(browser, directory, cli, native_vt, rtt, predictive=False):
     # Synthetic keys are unique within each run. Ignore redraws of old cells.
     import statistics
     sample = "abcdefghijklmnopqrstuvwxyz0123"
@@ -67,6 +67,26 @@ def benchmark(browser, directory, cli, native_vt, rtt):
         except subprocess.CalledProcessError:
             return False
     wait(ready, "echo program", timeout=30)
+    if predictive:
+        selector = ".terminal-echo-setting select"
+        mode = lambda: browser.js("return document.querySelector(arguments[0]+':enabled')?.value", selector)
+        wait(lambda: mode() == 'off', "default echo off")
+        def prompt():
+            browser.js("""
+              const field = document.querySelector(arguments[0]);
+              field.value = 'adaptive';
+              field.dispatchEvent(new Event('change', {bubbles:true}));
+            """, selector)
+            wait(lambda: browser.js("return !!document.querySelector('dialog[open] .primary')"), "warning")
+        prompt()
+        browser.click("dialog[open] button[type=submit]")
+        assert mode() == 'off'
+        prompt()
+        browser.click("dialog[open] .primary")
+        wait(lambda: mode() == 'adaptive', "save tab preference")
+        browser.js("location.reload()")
+        wait(lambda: mode() == 'adaptive', "restore tab preference")
+        wait(ready, "replayed terminal")
     time.sleep(.15)
     browser.js("""
         const input = document.querySelector('[id^="tab-panel-"] textarea');
@@ -76,14 +96,25 @@ def benchmark(browser, directory, cli, native_vt, rtt):
         const draw = proto.fillText;
         const pending = new Map();
         window.times = [];
+        window.firstDraw = [];
+        window.previews = [];
+        const seen = new Set();
         window.starts = [];
         window.addEventListener('keydown', e => {
             if (e.target !== input || e.key.length !== 1) return;
             window.starts.push(performance.now());
             pending.set(e.key, performance.now());
+            seen.delete(e.key);
         }, true);
         proto.fillText = function(text, ...args) {
             const result = draw.call(this, text, ...args);
+            const preview = this.canvas.classList.contains('terminal-echo');
+            if ((this.canvas === canvas || preview) && pending.has(text) && !seen.has(text)) {
+                seen.add(text);
+                const elapsed = performance.now() - pending.get(text);
+                window.firstDraw.push(elapsed);
+                if (preview) window.previews.push(elapsed);
+            }
             if (this.canvas === canvas && pending.has(text)) {
                 window.times.push(performance.now() - pending.get(text));
                 pending.delete(text);
@@ -108,11 +139,41 @@ def benchmark(browser, directory, cli, native_vt, rtt):
             (directory / f"next{trial}").touch()
             wait(lambda: f"READY{trial+1}" in str(cli("tab","state",str(tab))), "screen clear")
             time.sleep(.15)
+    first, predicted = browser.js("return [firstDraw,previews]")
+    assert len(first) == len(results)
+    if not predictive:
+        assert not predicted
+    elif rtt and rtt >= 50:
+        assert len(predicted) >= 50, len(predicted)
+    for name, values in [('first',first),('predicted',predicted)]:
+        if values:
+            print(f"{name} n={len(values)} median={statistics.median(values):.1f} "
+                  f"p95={sorted(values)[int(.95*len(values))]:.1f}")
     print(f"engine={'server' if native_vt else 'legacy'} rtt={rtt} n={len(results)} "
           f"median={statistics.median(results):.1f} p95={sorted(results)[int(.95*len(results))]:.1f}", flush=True)
 
+    if predictive and rtt >= 50:
+        # Keep a mismatch pending long enough to inspect the official screen.
+        (directory / "next2").touch()
+        browser.keys("Z")
+        wait(lambda: browser.js("return !!document.querySelector('.terminal-echo')"), "visible prediction")
+        assert "Z" not in "\n".join(cli("tab", "state", str(tab))["state"]["data"]["lines"])
+        (directory / "correct").touch()
+        wait(lambda: "CORRECTED" in str(cli("tab","state",str(tab))), "correction")
+        assert browser.js("return !document.querySelector('.terminal-echo')")
+        browser.js("window.previews = []")
+        for i,key in enumerate("abcdefghij"):
+            browser.keys(key)
+            time.sleep(.06)
+            (directory / f"show{i}").touch()
+            time.sleep(rtt/1000+.05)
+        wait(lambda: (directory / "checked").exists(), "no-echo fixture")
+        time.sleep(.3)
+        assert not browser.js("return previews.length"), "canonical no-echo input was predicted"
+        print("PASS: provisional text excluded from CLI, mismatch removed and no-echo protected")
 
-def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare):
+
+def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, predictive):
     server = binaries / "ongleet-server"
     gui = binaries / "ongleet-gui"
     env = profile(directory / "workspace")
@@ -171,7 +232,8 @@ def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare):
 """)
     if compare:
         (directory / "echo.py").write_text(r"""
-import os, tty, time
+import os, tty, time, termios
+saved = termios.tcgetattr(0)
 tty.setraw(0)
 with open("typed","wb",buffering=0) as received:
     for trial in range(3):
@@ -182,6 +244,20 @@ with open("typed","wb",buffering=0) as received:
             received.write(data)
         while not os.path.exists(f"next{trial}"):
             time.sleep(.01)
+assert os.read(0,1)==b'Z'
+while not os.path.exists("correct"):
+    time.sleep(.01)
+saved[3] = (saved[3] | termios.ICANON) & ~termios.ECHO
+termios.tcsetattr(0,termios.TCSANOW,saved)
+os.write(1,b"\r\nCORRECTED\r\n")
+# Deliberately echo each character in canonical no-echo mode, so screen
+# matching alone would incorrectly trust this prompt.
+for i in range(10):
+    while not os.path.exists(f"show{i}"):
+        time.sleep(.01)
+    os.write(1,bytes([97+i]))
+open("checked","w").close()
+time.sleep(60)
 """)
         actions.write_text(actions.read_text().split("      args:")[0] +
                            "      args: ['-c', 'exec python3 echo.py']\n")
@@ -208,7 +284,7 @@ finally:
     browser.js("location.reload()")
     if compare:
         wait(lambda: browser.js("return !!document.querySelector('canvas')"), "terminal ready")
-        benchmark(browser,directory,cli,native_vt,rtt)
+        benchmark(browser,directory,cli,native_vt,rtt,predictive)
         cli("app","quit","--confirm")
         assert host.wait(timeout=10) == 0
         return
@@ -266,6 +342,7 @@ finally:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--predictive", action="store_true")
     parser.add_argument("--compare", action="store_true")
     parser.add_argument("--rtt", type=int, choices=[20, 50, 100, 200], default=0)
     parser.add_argument("--native-vt", action="store_true")
@@ -275,7 +352,7 @@ if __name__ == "__main__":
     processes = []
     with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
         try:
-            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare)
+            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare or args.predictive, args.predictive)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

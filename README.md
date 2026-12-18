@@ -127,6 +127,17 @@ open tab. Terminal input acknowledges a write, not command completion; `tab wait
 for an agent state, process exit or matching output. Inspect
 state before retrying an action after a timeout.
 
+### Predictive echo for remote typing
+
+In a terminal’s status bar, choose **Predictive echo → Adaptive** and confirm
+the warning. Each tab starts with **Off** and remembers your choice. After three
+matching characters with a median response above 30 ms, Ongleet can show faint
+text while waiting for the program. Editing, pressing Enter or a mismatch
+restarts observation. Paste and CLI input never trigger a preview.
+
+Keep this off when typing secrets. Some programs hide input without telling
+the terminal. A preview could briefly reveal sensitive text on screen.
+
 ## Built for continuity and control
 
 Ongleet uses **Tauri 2, React, TypeScript, Rust, SQLite and Ghostty WASM** through
