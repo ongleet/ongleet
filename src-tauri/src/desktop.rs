@@ -2,6 +2,11 @@ use super::*;
 use crate::core::desktop as desktop_input;
 use tauri::{Emitter, Manager, State};
 #[tauri::command]
+fn forwarded_server(target: State<'_, client::Target>) -> bool {
+    matches!(target.inner(), client::Target::Forwarded(_))
+}
+
+#[tauri::command]
 fn platform_capabilities(
     services: State<'_, system::SystemServices>,
 ) -> system::PlatformCapabilities {
@@ -48,21 +53,32 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
     if !args.is_empty() && args != ["--show"] && args != ["--foreground"] {
         return Err("Unknown arguments; use --help".into());
     }
-    if instance::show(services.transport.as_ref(), &socket).is_ok() {
-        return Ok(());
+    let target = client::Target::load(&services.paths.config_directory()?)?;
+    let forwarded = matches!(target, client::Target::Forwarded(_));
+    if matches!(target, client::Target::Automatic) {
+        if instance::show(services.transport.as_ref(), &socket).is_ok() {
+            return Ok(());
+        }
+        if args == ["--show"] {
+            return Err("Application unavailable; --show never starts it".into());
+        }
+        if args != ["--foreground"]
+            && !tauri::is_dev()
+            && instance::detach_terminal_launch(&services, &socket)?
+        {
+            return Ok(());
+        }
     }
-    if args == ["--show"] {
-        return Err("Application unavailable; --show never starts it".into());
-    }
-    if args != ["--foreground"]
-        && !tauri::is_dev()
-        && instance::detach_terminal_launch(&services, &socket)?
-    {
-        return Ok(());
-    }
-    let Some(connection) = client::connect(&services, &directory)? else {
+    let Some(connection) = client::connect(&services, &directory, &target, args == ["--show"])?
+    else {
         return Ok(());
     };
+    if forwarded {
+        services
+            .files
+            .private_directory(&directory, true)
+            .map_err(|e| e.to_string())?;
+    }
     let context = tauri::generate_context!();
     if let Err(error) =
         diagnostics::init(services.files.clone(), services.paths.as_ref(), &directory)
@@ -93,6 +109,7 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
                     .unwrap(),
             }
         })
+        .manage(target)
         .manage(services.clone())
         .manage(Lifecycle::default())
         .plugin(tauri_plugin_clipboard_manager::init())
@@ -132,7 +149,8 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
         .invoke_handler(move |invoke| {
             if !matches!(
                 invoke.message.command(),
-                "platform_capabilities"
+                "forwarded_server"
+                    | "platform_capabilities"
                     | "diagnostics_enabled"
                     | "set_diagnostics"
                     | "terminal_clipboard"
@@ -172,6 +190,7 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
 
 fn desktop_handler() -> impl Fn(tauri::ipc::Invoke) -> bool {
     tauri::generate_handler![
+        forwarded_server,
         platform_capabilities,
         diagnostics::diagnostics_enabled,
         diagnostics::set_diagnostics,

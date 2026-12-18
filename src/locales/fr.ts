@@ -198,6 +198,8 @@ export const fr: Record<string, string> = {
   General: 'Général',
   YAML: 'YAML',
   'Root directory': 'Dossier racine',
+  'The file picker only sees local files. Enter a path on the server.':
+    'Le sélecteur affiche uniquement les fichiers locaux. Saisissez un chemin sur le serveur.',
   'Choose directory…': 'Choisir un dossier…',
   'The root is the default directory for new sessions. Existing paths stay unchanged.':
     'La racine est le dossier par défaut des nouvelles sessions. Les chemins existants restent inchangés.',

@@ -157,6 +157,17 @@ pub(crate) use linux::containment::watchdog_pid;
 pub struct ControlEndpoint(Arc<dyn std::any::Any + Send + Sync>);
 
 impl ControlEndpoint {
+    #[cfg(feature = "desktop")]
+    pub fn forwarded(path: PathBuf) -> Result<Self, String> {
+        #[cfg(unix)]
+        if path.is_absolute() {
+            return Ok(Self(Arc::new(path)));
+        }
+        #[cfg(windows)]
+        let _ = path;
+        Err("Forwarded server requires an absolute Unix socket path on Linux or macOS".into())
+    }
+
     #[cfg(feature = "server")]
     pub fn address(&self) -> Result<&str, String> {
         self.0

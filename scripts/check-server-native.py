@@ -1,0 +1,145 @@
+"""Linux standalone server and WebKitGTK acceptance. Run under xvfb-run -a."""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import shlex
+import socket
+import subprocess
+import tempfile
+
+spec = importlib.util.spec_from_file_location("native", Path(__file__).with_name("check-native.py"))
+native = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(native)
+wait = native.wait_for
+
+
+def profile(directory):
+    env = dict(os.environ, XDG_CONFIG_HOME=str(directory / "config"),
+               XDG_DATA_HOME=str(directory / "data"), XDG_CACHE_HOME=str(directory / "cache"))
+    for name in ("ONGLEET_SERVER", "DISPLAY", "WAYLAND_DISPLAY", "DBUS_SESSION_BUS_ADDRESS"):
+        env.pop(name, None)
+    return env
+
+
+def tunnel(directory, endpoint, processes):
+    # Direct stdio transport between two OpenSSH processes. No TCP listener,
+    # user keys, agent, or changes to the machine's SSH configuration.
+    for name in ("host", "client"):
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", directory / name], check=True)
+    (directory / "known").write_text("fixture " + (directory / "host.pub").read_text())
+    config = directory / "sshd.conf"
+    config.write_text(f"""HostKey {directory}/host
+AuthorizedKeysFile {directory}/client.pub
+PasswordAuthentication no
+KbdInteractiveAuthentication no
+DisableForwarding yes
+ForceCommand /usr/bin/socat STDIO UNIX-CONNECT:{endpoint}
+PermitTTY no
+""")
+    local = directory / "tunnel.sock"
+    # Non-root sshd can reject direct-streamlocal. Restrict its only command
+    # to relaying the test socket over an authenticated SSH session.
+    command = [
+        "ssh", "-F", "/dev/null", "-T", "-i", str(directory / "client"),
+        "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", "-o", "IdentityAgent=none",
+        "-o", "StrictHostKeyChecking=yes", "-o", f"UserKnownHostsFile={directory}/known",
+        "-o", f"ProxyCommand=/usr/sbin/sshd -i -e -f {config}", "fixture", "relay"]
+    relay = directory / "relay"
+    relay.write_text("#!/bin/sh\nexec " + shlex.join(command) + "\n")
+    relay.chmod(0o700)
+    processes.append(subprocess.Popen(["socat", f"UNIX-LISTEN:{local},mode=600,fork", f"EXEC:/bin/sh {relay}"]))
+    wait(local.exists, "isolated SSH forwarding socket")
+    return local
+
+
+def check(directory, binaries, use_ssh, processes):
+    server = binaries / "ongleet-server"
+    gui = binaries / "ongleet-gui"
+    env = profile(directory / "workspace")
+    endpoint = Path(subprocess.check_output([server, "--print-socket"], env=env, text=True).strip())
+    host = subprocess.Popen([server], env=env)
+    processes.append(host)
+    wait(endpoint.exists, "headless endpoint")
+
+    def cli(*args):
+        return json.loads(subprocess.check_output([binaries / "ongleet", "--json", *args], env=env))["data"]
+
+    assert cli("app", "status")["pid"] == host.pid
+    assert subprocess.run([server], env=env, timeout=10).returncode != 0
+    desktop = profile(directory / "desktop") if use_ssh else env.copy()
+    desktop.update(DISPLAY=os.environ["DISPLAY"], GDK_BACKEND="x11")
+    config = Path(desktop["XDG_CONFIG_HOME"]) / "ongleet/client.yaml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text("server: " + (str(tunnel(directory, endpoint, processes)) if use_ssh else "local") + "\n")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    driver = subprocess.Popen(["WebKitWebDriver", "--host=127.0.0.1", f"--port={port}"],
+                              env=dict(desktop, TAURI_WEBVIEW_AUTOMATION="true"))
+    processes.append(driver)
+    browser = native.WebDriver(f"http://127.0.0.1:{port}")
+    wait(lambda: browser.request("GET", "/status", session=False), "driver")
+
+    def attach():
+        result = browser.request("POST", "/session", {"capabilities": {"alwaysMatch": {
+            "webkitgtk:browserOptions": {"binary": str(gui)}}}}, session=False)
+        browser.session = result["sessionId"]
+        wait(lambda: browser.js("return !!document.querySelector('[aria-label=\"Create session\"]:not(:disabled)')"), "desktop")
+        assert browser.invoke("application_status")["standalone"]
+        assert browser.invoke("forwarded_server") == use_ssh
+        subprocess.run([gui, "--show"], env=desktop, check=True, timeout=10)
+
+    attach()
+    project = browser.invoke("create_project", {"name": "Server", "rootDirectory": str(directory)})["projects"][-1]["id"]
+    actions = Path(env["XDG_CONFIG_HOME"]) / "ongleet/projects" / str(project) / "actions.yaml"
+    actions.parent.mkdir(parents=True, exist_ok=True)
+    actions.write_text("""actions:
+  - id: shell
+    name: Shell
+    kind: terminal
+    config:
+      executable: /bin/sh
+      args: ['-c', 'echo $$ > terminal.pid; echo headless-ready; exec sleep 600']
+""")
+    browser.invoke("create_session", {"name": "Server", "directory": str(directory), "projectId": project})
+    browser.js("location.reload()")
+    pid_file = directory / "terminal.pid"
+    wait(pid_file.exists, "server PTY")
+    pid = int(pid_file.read_text())
+    browser.js("setTimeout(()=>window.__TAURI_INTERNALS__.invoke('quit',{confirmed:false}),0)")
+    wait(lambda: not cli("app", "status")["visible"], "client detach")
+    assert host.poll() is None
+    os.kill(pid, 0)
+    try:
+        browser.request("DELETE", "")
+    except RuntimeError:
+        pass
+    attach()
+    wait(lambda: browser.js("return !!document.querySelector('canvas')"), "reattached terminal")
+    assert int(pid_file.read_text()) == pid
+    os.kill(pid, 0)
+    if use_ssh:
+        assert not (Path(desktop["XDG_DATA_HOME"]) / "ongleet/workspaces.sqlite3").exists()
+    cli("app", "quit", "--confirm")
+    assert host.wait(timeout=10) == 0
+    wait(lambda: not Path(f"/proc/{pid}").exists(), "terminal cleanup")
+    assert subprocess.run([gui], env=desktop, timeout=10).returncode != 0
+    print("PASS: standalone server, exclusive writer, detach, same PTY, CLI shutdown, no fallback")
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--ssh", action="store_true")
+    parser.add_argument("--bin", type=Path, default=Path("src-tauri/target/release"))
+    args = parser.parse_args()
+    processes = []
+    with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
+        try:
+            check(Path(root), args.bin.resolve(), args.ssh, processes)
+        finally:
+            for process in reversed(processes):
+                if process.poll() is None:
+                    process.terminate()
+                    process.wait(timeout=10)

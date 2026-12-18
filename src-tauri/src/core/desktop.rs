@@ -84,6 +84,12 @@ pub async fn open_terminal_link(app: tauri::AppHandle, uri: String) -> Result<()
         return Err("Only HTTP(S) and local file links are supported".into());
     }
     if uri.starts_with("file://") {
+        if matches!(
+            app.state::<crate::client::Target>().inner(),
+            crate::client::Target::Forwarded(_)
+        ) {
+            return Err("Cannot open a server file in a local desktop application".into());
+        }
         let path = app
             .state::<crate::system::SystemServices>()
             .desktop

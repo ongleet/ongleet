@@ -219,8 +219,16 @@ pub fn run(
         {
             continue;
         }
-        let Ok(Frame::Hello(VERSION, pid)) = wire::read(&mut stream) else {
-            continue;
+        let pid = match wire::read(&mut stream) {
+            Ok(Frame::Hello(VERSION, pid)) => pid,
+            Ok(Frame::Attach(VERSION)) if mode == Mode::Standalone => std::process::id(),
+            Ok(Frame::Activate(VERSION)) if mode == Mode::Standalone => {
+                if host.push(Frame::Show).is_ok() {
+                    let _ = wire::send(&mut stream, &Frame::Busy);
+                }
+                continue;
+            }
+            _ => continue,
         };
         if reader.is_some() && !host.connected() {
             let _ = wire::send(&mut stream, &Frame::Retry);

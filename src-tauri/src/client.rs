@@ -12,55 +12,113 @@ use tauri::{ipc::Channel, Emitter, Manager};
 use tokio::sync::Semaphore;
 use wire::{Frame, Stream, VERSION};
 
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Config {
+    server: String,
+}
+
+pub enum Target {
+    Automatic,
+    Local,
+    Forwarded(system::ControlEndpoint),
+}
+impl Target {
+    pub fn load(directory: &std::path::Path) -> Result<Self, String> {
+        let path = directory.join("client.yaml");
+        let value = match std::env::var("ONGLEET_SERVER") {
+            Ok(value) => value,
+            Err(std::env::VarError::NotPresent) => match std::fs::read_to_string(&path) {
+                Ok(yaml) => {
+                    serde_yaml_ng::from_str::<Config>(&yaml)
+                        .map_err(|e| format!("Invalid {}: {e}", path.display()))?
+                        .server
+                }
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::Automatic),
+                Err(e) => return Err(format!("Cannot read {}: {e}", path.display())),
+            },
+            Err(e) => return Err(e.to_string()),
+        };
+        match value.as_str() {
+            "auto" => Ok(Self::Automatic),
+            "local" => Ok(Self::Local),
+            _ => system::ControlEndpoint::forwarded(value.into()).map(Self::Forwarded),
+        }
+    }
+}
+
 pub fn connect(
     system: &system::SystemServices,
     directory: &std::path::Path,
+    target: &Target,
+    show_only: bool,
 ) -> Result<Option<Stream>, String> {
-    let endpoint = wire::endpoint(system, directory)?;
+    let endpoint = match target {
+        Target::Forwarded(endpoint) => endpoint.clone(),
+        _ => wire::endpoint(system, directory)?,
+    };
+    let managed = matches!(target, Target::Automatic);
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut child = None;
     loop {
-        if let Ok(mut stream) = system.transport.connect(&endpoint) {
-            stream.verify_owner()?;
-            stream
-                .read_timeout(Duration::from_secs(5))
-                .map_err(|e| e.to_string())?;
-            stream
-                .write_timeout(Duration::from_secs(5))
-                .map_err(|e| e.to_string())?;
-            wire::send(&mut stream, &Frame::Hello(VERSION, std::process::id()))?;
-            return match wire::read(&mut stream)? {
-                Frame::Accepted(VERSION) => {
-                    stream.allow_idle().map_err(|e| e.to_string())?;
-                    Ok(Some(stream))
+        let mut stream = match system.transport.connect(&endpoint) {
+            Ok(stream) => stream,
+            Err(error) if !managed => {
+                return Err(format!("Configured Ongleet server unavailable: {error}"))
+            }
+            Err(_) => {
+                if child.is_none() {
+                    child = Some(
+                        system
+                            .processes
+                            .spawn(
+                                system::ProcessLaunch {
+                                    executable: system.paths.application_executable()?,
+                                    args: vec!["--server".into()],
+                                    ..Default::default()
+                                },
+                                system::ProcessMode::TerminalApplication,
+                            )?
+                            .child,
+                    );
                 }
-                Frame::Retry if Instant::now() < deadline => {
-                    thread::sleep(Duration::from_millis(50));
-                    continue;
+                if Instant::now() >= deadline {
+                    return Err("Ongleet server failed to start".into());
                 }
-                Frame::Busy => Ok(None),
-                _ => Err("Incompatible Ongleet server".into()),
-            };
-        }
-        if child.is_none() {
-            child = Some(
-                system
-                    .processes
-                    .spawn(
-                        system::ProcessLaunch {
-                            executable: system.paths.application_executable()?,
-                            args: vec!["--server".into()],
-                            ..Default::default()
-                        },
-                        system::ProcessMode::TerminalApplication,
-                    )?
-                    .child,
-            );
-        }
-        if Instant::now() >= deadline {
-            return Err("Ongleet server failed to start".into());
-        }
-        thread::sleep(Duration::from_millis(40));
+                thread::sleep(Duration::from_millis(40));
+
+                continue;
+            }
+        };
+        stream.verify_owner()?;
+        stream
+            .read_timeout(Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        stream
+            .write_timeout(Duration::from_secs(5))
+            .map_err(|e| e.to_string())?;
+        let hello = if show_only {
+            Frame::Activate(VERSION)
+        } else if managed {
+            Frame::Hello(VERSION, std::process::id())
+        } else {
+            Frame::Attach(VERSION)
+        };
+        wire::send(&mut stream, &hello)?;
+        let reply = wire::read(&mut stream)
+            .map_err(|error| format!("Ongleet server handshake failed: {error}"))?;
+        return match reply {
+            Frame::Accepted(VERSION) => {
+                stream.allow_idle().map_err(|e| e.to_string())?;
+                Ok(Some(stream))
+            }
+            Frame::Retry if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(50));
+                continue;
+            }
+            Frame::Busy => Ok(None),
+            _ => Err("Incompatible Ongleet server".into()),
+        };
     }
 }
 

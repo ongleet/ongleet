@@ -1,9 +1,8 @@
-import { invoke, listen, stream, type OutputStream } from '../backend';
+import { open, invoke, listen, stream, type OutputStream } from '../backend';
 import { sendPtyText } from './pty-text';
 import { themeAccess } from '../appearance';
 // Private native boundary. Plugins import only the SDK public entrypoint.
 import { readText, writeText } from '@tauri-apps/plugin-clipboard-manager';
-import { open } from '@tauri-apps/plugin-dialog';
 import {
   SdkError,
   type InteractionHandlers,

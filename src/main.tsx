@@ -1,4 +1,4 @@
-import { invoke, listen } from './backend';
+import { open, invoke, listen } from './backend';
 import { usePluginCatalog } from './plugins';
 import { useDiagnostics } from './useDiagnostics';
 import { adjacent } from './keyboard';
@@ -15,7 +15,6 @@ import './branding-storage';
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { isTauri } from '@tauri-apps/api/core';
-import { open } from '@tauri-apps/plugin-dialog';
 import type { ProcessStatus } from './terminal';
 import { allowEditorClose, fileEditors } from './plugins/files/src/editor-guards';
 import { TabHost, flushPlugins, plugins, PluginIcon } from './plugins';

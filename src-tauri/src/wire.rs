@@ -20,6 +20,8 @@ pub fn endpoint(
 #[derive(Serialize, Deserialize, Debug)]
 pub enum Frame {
     Hello(u32, u32),
+    Attach(u32),
+    Activate(u32),
     Accepted(u32),
     Busy,
     Retry,
