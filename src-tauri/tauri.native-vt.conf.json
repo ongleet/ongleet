@@ -1,0 +1,12 @@
+{
+  "bundle": {
+    "linux": {
+      "deb": {
+        "files": {
+          "/usr/share/doc/ongleet/ghostty/LICENSE": "../licenses/ghostty/LICENSE",
+          "/usr/share/doc/ongleet/ghostty/LICENSE-GHOSTTY": "../licenses/ghostty/LICENSE-GHOSTTY"
+        }
+      }
+    }
+  }
+}

@@ -901,10 +901,10 @@ single runs with existing release binaries, without embedded revision
 verification. CPU and maximum RSS come from separate GNU time runs of
 the entire fixture.
 
-| Transport | Reconnect to marker | Burst to file | User/system seconds | Max RSS KiB |
-| --- | ---: | ---: | ---: | ---: |
-| Unix socket | 2244 ms | 58 ms | 1.89/0.64 | 193368 |
-| Isolated SSH relay | 1820 ms | 59 ms | 1.74/0.57 | 193796 |
+| Transport          | Reconnect to marker | Burst to file | User/system seconds | Max RSS KiB |
+| ------------------ | ------------------: | ------------: | ------------------: | ----------: |
+| Unix socket        |             2244 ms |         58 ms |           1.89/0.64 |      193368 |
+| Isolated SSH relay |             1820 ms |         59 ms |           1.74/0.57 |      193796 |
 
 These measurements cannot establish key-to-paint latency or a regression
 threshold. Repeat with controlled RTT and matching builds before rollout.
@@ -916,3 +916,18 @@ buffer and ordered keyboard burst. Initial Linux runs reached the marker
 at 94.7 and 96.8 MiB/s and reconnected in 710 and 699 ms (local and
 isolated SSH respectively). Output ran on the server while disconnected.
 The workload differs from the baseline.
+
+Append `--rtt 20`, `--rtt 50`, `--rtt 100` or `--rtt 200` to the
+standalone fixture for a private full-duplex Unix relay with half the
+requested delay in each direction. Requires Python 3.11+. The relay
+bounds its queues and preserves pipelining. It does not simulate loss.
+Single concurrent Linux runs with binary output and native VT produced
+the following observations. The burst includes Enter and file polling.
+
+| Added RTT (ms) | Reconnect (ms) | Keyboard burst (ms) |
+| -------------: | -------------: | ------------------: |
+|              0 |            613 |                  59 |
+|             20 |            903 |                 111 |
+|             50 |           1187 |                 160 |
+|            100 |           1813 |                 309 |
+|            200 |           3100 |                 565 |

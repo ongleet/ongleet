@@ -558,3 +558,20 @@ startup gate, including same-conversation resumes; Codex retains its OSC gate.
 Claude questions use `AskUserQuestion`; `PostToolUseFailure` clears tool waits,
 while `StopFailure` and `Notification: idle_prompt` clear work without completion
 counts. Claude has no equivalent interrupt hook; idle notifications can lag.
+
+## Experimental terminal migration
+
+The client advertises `terminalProtocol: 2` on each private PTY connect.
+A supporting server sends binary data records with the regular big-endian
+length, four bytes `00 56 54 32`, the connection-local attach request ID
+and output sequence (both big-endian u64), then 1–16384 raw bytes.
+The stream and attach ID scope each channel. Reload removes its route.
+Control events and ACKs still use JSON. Older peers use JSON throughout.
+This transports VT bytes, including bounded restore fragments, and does
+not implement a cell delta protocol.
+
+The optional native worker described in [SERVER.md](SERVER.md) follows
+the same read and resize order as the replay journal under the flow lock.
+It owns all Ghostty handles on one thread. The disconnected path advances
+the watch after emulation. The attached path retains the frontend ACK
+barrier. Screen formatting for CLI calls runs outside the registry lock.

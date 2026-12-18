@@ -7,6 +7,7 @@ from pathlib import Path
 import shlex
 import socket
 import subprocess
+import sys
 import tempfile
 import time
 
@@ -55,7 +56,7 @@ PermitTTY no
     return local
 
 
-def check(directory, binaries, use_ssh, processes, native_vt):
+def check(directory, binaries, use_ssh, processes, native_vt, rtt):
     server = binaries / "ongleet-server"
     gui = binaries / "ongleet-gui"
     env = profile(directory / "workspace")
@@ -69,11 +70,19 @@ def check(directory, binaries, use_ssh, processes, native_vt):
 
     assert cli("app", "status")["pid"] == host.pid
     assert subprocess.run([server], env=env, timeout=10).returncode != 0
-    desktop = profile(directory / "desktop") if use_ssh else env.copy()
+    forwarded = use_ssh or bool(rtt)
+    desktop = profile(directory / "desktop") if forwarded else env.copy()
     desktop.update(DISPLAY=os.environ["DISPLAY"], GDK_BACKEND="x11")
     config = Path(desktop["XDG_CONFIG_HOME"]) / "ongleet/client.yaml"
     config.parent.mkdir(parents=True, exist_ok=True)
-    config.write_text("server: " + (str(tunnel(directory, endpoint, processes)) if use_ssh else "local") + "\n")
+    target = tunnel(directory, endpoint, processes) if use_ssh else endpoint
+    if rtt:
+        relay = directory / "delay.sock"
+        processes.append(subprocess.Popen([sys.executable, Path(__file__).with_name("terminal-delay.py"),
+                                           relay, target, str(rtt)]))
+        wait(relay.exists, "latency relay")
+        target = relay
+    config.write_text("server: " + (str(target) if forwarded else "local") + "\n")
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -89,7 +98,7 @@ def check(directory, binaries, use_ssh, processes, native_vt):
         browser.session = result["sessionId"]
         wait(lambda: browser.js("return !!document.querySelector('[aria-label=\"Create session\"]:not(:disabled)')"), "desktop")
         assert browser.invoke("application_status")["standalone"]
-        assert browser.invoke("forwarded_server") == use_ssh
+        assert browser.invoke("forwarded_server") == forwarded
         subprocess.run([gui, "--show"], env=desktop, check=True, timeout=10)
 
     attach()
@@ -105,8 +114,23 @@ def check(directory, binaries, use_ssh, processes, native_vt):
       args: ['-c', 'echo $$ > terminal.pid; yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd | head -c 262144; echo headless-ready; read word; echo "$word" > received; exec sleep 600']
 """)
     if native_vt:
+        # Require an actual DSR reply while the desktop is absent.
+        (directory / "query.py").write_text(r"""
+import os, re, select, termios, tty
+saved = termios.tcgetattr(0)
+try:
+    tty.setraw(0)
+    os.write(1, b'\x1b[6n')
+    reply = b''
+    while len(reply) < 32 and not reply.endswith(b'R') and select.select([0], [], [], 2)[0]:
+        reply += os.read(0, 32)
+    assert re.fullmatch(rb'\x1b\[[0-9]+;[0-9]+R', reply)
+    assert not select.select([0], [], [], 0.05)[0]
+finally:
+    termios.tcsetattr(0, termios.TCSANOW, saved)
+""")
         actions.write_text(actions.read_text().replace(
-            "yes ", "while [ ! -f detached ]; do sleep 0.05; done; yes "
+            "yes ", "while [ ! -f detached ]; do sleep 0.05; done; python3 query.py || exit 1; yes "
         ).replace("262144", "104857600"))
     browser.invoke("create_session", {"name": "Server", "directory": str(directory), "projectId": project})
     browser.js("location.reload()")
@@ -153,7 +177,7 @@ def check(directory, binaries, use_ssh, processes, native_vt):
     wait(lambda: received.exists() and received.read_text().strip() == "orderedkeyboardburst1234567890", "ordered PTY input")
     print(f"Reconnect through CLI marker {(restored_at - reconnect)*1000:.1f} ms, "
           f"keyboard burst through PTY file {(time.monotonic()-restored_at)*1000:.1f} ms")
-    if use_ssh:
+    if forwarded:
         assert not (Path(desktop["XDG_DATA_HOME"]) / "ongleet/workspaces.sqlite3").exists()
     cli("app", "quit", "--confirm")
     assert host.wait(timeout=10) == 0
@@ -164,6 +188,7 @@ def check(directory, binaries, use_ssh, processes, native_vt):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--rtt", type=int, choices=[20, 50, 100, 200], default=0)
     parser.add_argument("--native-vt", action="store_true")
     parser.add_argument("--ssh", action="store_true")
     parser.add_argument("--bin", type=Path, default=Path("src-tauri/target/release"))
@@ -171,7 +196,7 @@ if __name__ == "__main__":
     processes = []
     with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
         try:
-            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt)
+            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

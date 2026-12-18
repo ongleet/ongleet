@@ -44,11 +44,11 @@ Set `server` in the desktop's `client.yaml` in the Ongleet configuration directo
 On Linux this defaults to `~/.config/ongleet/client.yaml`. Restart Tauri to
 apply changes. The `ONGLEET_SERVER` environment variable overrides the file.
 
-| Value | Behavior |
-| --- | --- |
-| `auto` or no configuration file | Reuse the local instance or launch a managed server. |
-| `local` | Require an already running standalone server for the same local data directory. |
-| Absolute Unix socket path | Connect to an existing forwarded socket on Linux or macOS. |
+| Value                           | Behavior                                                                        |
+| ------------------------------- | ------------------------------------------------------------------------------- |
+| `auto` or no configuration file | Reuse the local instance or launch a managed server.                            |
+| `local`                         | Require an already running standalone server for the same local data directory. |
+| Absolute Unix socket path       | Connect to an existing forwarded socket on Linux or macOS.                      |
 
 For a local standalone server, the entire file can be one line.
 
@@ -120,3 +120,8 @@ Ghostty WASM and supplies replies. After journal overflow it receives
 a bounded VT export of the active screen and up to 2,000 history lines.
 An export cannot preserve both screen buffers or all partial escape sequences.
 Keep the legacy default until the grid transport and renderer are validated.
+
+For the Linux desktop build with native support and license notices, run
+`mise exec zig@0.17.1 -- npm run package:deb -- --features native-vt --config src-tauri/tauri.native-vt.conf.json`.
+For a standalone archive add `native-vt` to the server feature list and
+include `licenses/ghostty` alongside the four executables.
