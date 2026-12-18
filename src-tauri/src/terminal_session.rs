@@ -8,13 +8,23 @@ use std::{
     time::Duration,
 };
 
-pub struct Channel<T>(Box<dyn Fn(T) -> Result<(), String> + Send + Sync>);
+pub struct Channel<T> {
+    send: Box<dyn Fn(T) -> Result<(), String> + Send + Sync>,
+    window: u64,
+}
 impl<T> Channel<T> {
     pub fn new(send: impl Fn(T) -> Result<(), String> + Send + Sync + 'static) -> Self {
-        Self(Box::new(send))
+        Self {
+            send: Box::new(send),
+            window: 1,
+        }
+    }
+    pub fn windowed(mut self) -> Self {
+        self.window = 8;
+        self
     }
     fn send(&self, event: T) -> Result<(), String> {
-        (self.0)(event)
+        (self.send)(event)
     }
 }
 
@@ -62,6 +72,8 @@ impl Record {
 struct Flow {
     sent: u64,
     acked: u64,
+    // Bit zero represents acked + 1. Workers may complete out of order.
+    receipts: u8,
     closed: bool,
     output: Option<Channel<Output>>,
     journal: Vec<Record>,
@@ -88,12 +100,34 @@ impl Flow {
         }
     }
 
-    // Only one envelope may await ACK, including during historical replay.
+    fn full(&self) -> bool {
+        self.sent - self.acked >= self.output.as_ref().map_or(1, |out| out.window)
+    }
+
+    fn acknowledge(&mut self, seq: u64) -> Result<(), String> {
+        if seq <= self.acked || seq > self.sent {
+            return Err("Unexpected output acknowledgement".into());
+        }
+        let bit = 1u8 << (seq - self.acked - 1);
+        if self.receipts & bit != 0 {
+            return Err("Duplicate output acknowledgement".into());
+        }
+        self.receipts |= bit;
+        while self.receipts & 1 != 0 {
+            self.acked += 1;
+            self.receipts >>= 1;
+        }
+        Ok(())
+    }
+
     fn dispatch(&mut self) {
-        if self.closed || self.sent != self.acked {
+        if self.closed {
             return;
         }
-        if let Some(record) = self.pending.pop_front() {
+        while !self.full() {
+            let Some(record) = self.pending.pop_front() else {
+                break;
+            };
             self.sent += 1;
             let seq = self.sent;
             let event = match record {
@@ -104,8 +138,8 @@ impl Flow {
             if let Some(output) = &self.output {
                 let _ = output.send(event);
             }
-            // A disconnected frontend leaves this envelope pending until attach.
-        } else if self.ended {
+        }
+        if self.ended && self.acked == self.sent {
             if let Some(output) = &self.output {
                 let _ = output.send(Output::Eof);
             }
@@ -264,7 +298,7 @@ impl TerminalSession {
                 let mut state = lock.lock().unwrap();
                 while !state.closed
                     && !state.draining
-                    && (state.acked != state.sent || !state.pending.is_empty())
+                    && (state.full() || !state.pending.is_empty())
                 {
                     state = changed.wait(state).unwrap();
                 }
@@ -474,6 +508,7 @@ impl TerminalSession {
         flow.output = None;
         flow.pending.clear();
         flow.acked = flow.sent;
+        flow.receipts = 0;
         changed.notify_all();
     }
 
@@ -489,6 +524,7 @@ impl TerminalSession {
         }
         // Sequence numbers never reset: an old frontend cannot ACK replay data.
         flow.acked = flow.sent;
+        flow.receipts = 0;
         flow.pending = flow.journal.clone().into();
         if flow.incomplete {
             let _ = flow.output.as_ref().unwrap().send(Output::Error {
@@ -512,10 +548,7 @@ impl TerminalSession {
     pub fn acknowledge(&self, seq: u64) -> Result<(), String> {
         let (lock, changed) = &*self.flow;
         let mut flow = lock.lock().unwrap();
-        if seq != flow.sent || seq <= flow.acked {
-            return Err("Unexpected output acknowledgement".into());
-        }
-        flow.acked = seq;
+        flow.acknowledge(seq)?;
         flow.dispatch();
         changed.notify_all();
         drop(flow);

@@ -14,9 +14,9 @@ writer lock must be held before binding either endpoint.
 `wire.rs` frames JSON with a big-endian u32 length capped at 32 MiB. Both
 peers check OS identity before the version handshake. Each connection has
 monotonically increasing request IDs, up to 64 concurrent calls and a dedicated
-reader. The desktop admits 48 ordinary calls and eight control calls, leaving
+reader. The desktop admits 44 ordinary calls, four PTY input calls and eight control calls, leaving
 eight slots for synchronous assets and reload. Bursts wait asynchronously before
-taking a worker. Admission is bounded at 1024 ordinary and 256 control requests
+taking a worker. Admission is bounded at 1024 ordinary, 128 input and 256 control requests
 including active calls. Reload invalidates queued calls from the previous page.
 Replies may arrive out of order. Output callbacks retain their original
 peer. Disconnect invalidates attachments, cancels plugin jobs and wakes PTY
@@ -115,9 +115,17 @@ instance so recycled viewport allocations cannot cross terminal boundaries.
 Rust owns PTYs. Keep controllers across renders and navigation. Preserve raw
 bytes, bounded queues and ACK backpressure until frontend consumption. Hidden
 terminals must consume output without animation frames. Idle terminals must not
-run recurring render frames or frontend status polls. Visible output paints at most
-30 times per second; selection, hover, scroll and visibility redraws bypass the
-output delay. Parsing and ACK backpressure remain synchronous.
+run recurring render frames or frontend status polls. Sustained output paints at most
+30 times per second. Selection, hover, scroll and visibility changes bypass the
+delay. The first small response (up to 512 bytes within 250 ms of a short input)
+can also use the next frame, retaining dirty-row rendering. Parsing and ACK backpressure remain synchronous.
+
+Forwarded clients request a sliding window of eight PTY records. Each record
+still requires its own ACK after parsing. Only contiguous ACKs release capacity.
+Reattachment resets outstanding receipts and preserves monotonic sequence IDs.
+Local clients keep one record in flight. Keyboard text queued during a write
+is batched in order within the 8 KiB write and 64 KiB queue limits. Enter
+and escape sequences remain separate. No input is echoed speculatively.
 
 Pinned Ghostty adapters replace private `startRenderLoop` and detach
 `SelectionManager.boundClickHandler` to preserve selections after outside clicks.

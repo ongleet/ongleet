@@ -137,6 +137,14 @@ try {
   assert.ok(rows > 0 && rows < 24, 'Small output must retain dirty-row painting');
   term.write(new TextEncoder().encode('!'));
   assert.equal(timers.size, 1);
+  rendering.expectEcho();
+  term.write(new TextEncoder().encode('a'));
+  assert.equal(timers.size, 0, 'Echo cancels a pending output delay');
+  rows = 0;
+  flush();
+  assert.ok(rows > 0 && rows < 24, 'Echo paints dirty rows on the next frame');
+  term.write(new TextEncoder().encode('b'));
+  assert.equal(timers.size, 1, 'Only the first response bypasses the cap');
   renderer.setHoveredLinkRange(null);
   assert.equal(timers.size, 0, 'Interactions bypass the output delay');
   rendering.dispose();

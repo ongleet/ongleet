@@ -872,3 +872,37 @@ sys.exit(5)
         "closing releases waiters bound to the runtime"
     );
 }
+
+#[test]
+fn remote_output_window_bounds_reordered_acks_and_replays_after_disconnect() {
+    let (output, receive) = channel();
+    let mut session = TerminalSession::spawn(
+        71,
+        launch("import os,time; os.write(1,b'x'*262144); time.sleep(0.1)"),
+        output.windowed(),
+    )
+    .unwrap();
+    let mut pending = Vec::new();
+    for _ in 0..8 {
+        let Output::Data { seq, .. } = receive.recv_timeout(Duration::from_secs(5)).unwrap() else {
+            panic!("Expected PTY output")
+        };
+        pending.push(seq);
+    }
+    assert!(session.acknowledge(pending[7] + 1).is_err());
+    for seq in pending[1..].iter().rev() {
+        session.acknowledge(*seq).unwrap();
+    }
+    assert!(session.acknowledge(pending[7]).is_err());
+    assert!(receive.recv_timeout(Duration::from_millis(43)).is_err());
+    session.acknowledge(pending[0]).unwrap();
+    let Output::Data { seq, .. } = receive.recv_timeout(Duration::from_secs(5)).unwrap() else {
+        panic!("Window did not reopen")
+    };
+    session.disconnect();
+    let (output, replay) = channel();
+    session.attach(output.windowed()).unwrap();
+    assert!(session.acknowledge(seq).is_err());
+    assert_eq!(drain(&session, &replay), vec![b'x'; 262144]);
+    session.close().unwrap();
+}

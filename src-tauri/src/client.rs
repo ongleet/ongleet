@@ -133,6 +133,8 @@ struct Routes {
 // Leave room for synchronous asset/reload calls and for replies that can
 // unblock work already in flight. Wait before allocating a blocking worker.
 struct Admission {
+    input: Semaphore,
+    input_capacity: Semaphore,
     ordinary: Semaphore,
     control: Semaphore,
     ordinary_capacity: Semaphore,
@@ -141,7 +143,9 @@ struct Admission {
 impl Default for Admission {
     fn default() -> Self {
         Self {
-            ordinary: Semaphore::new(wire::MAX_IN_FLIGHT - 16),
+            input: Semaphore::new(4),
+            input_capacity: Semaphore::new(128),
+            ordinary: Semaphore::new(wire::MAX_IN_FLIGHT - 20),
             control: Semaphore::new(8),
             ordinary_capacity: Semaphore::new(1024),
             control_capacity: Semaphore::new(256),
@@ -150,6 +154,10 @@ impl Default for Admission {
 }
 impl Admission {
     fn lane(&self, name: &str, args: &Value) -> (&Semaphore, &Semaphore) {
+        // A blocked PTY writer must never consume the last ACK slots.
+        if name == "sdk_pty" && args["request"]["operation"] == "input" {
+            return (&self.input, &self.input_capacity);
+        }
         let control = match name {
             "sdk_interaction_reply" | "sdk_interaction_register" | "quit" => true,
             "sdk_pty" => args["request"]["operation"] == "acknowledge",
@@ -324,6 +332,9 @@ pub fn backend(invoke: tauri::ipc::Invoke) -> bool {
         None
     };
     let app = webview.app_handle().clone();
+    if name == "sdk_pty_connect" && matches!(app.state::<Target>().inner(), Target::Forwarded(_)) {
+        args["windowed"] = Value::Bool(true);
+    }
     let client = app.state::<Client>().inner().clone();
     let generation = client.routes.lock().unwrap().generation;
     tauri::async_runtime::spawn(async move {
@@ -381,6 +392,12 @@ mod tests {
             .await
             .unwrap();
         assert!(ordinary.try_acquire().is_err());
+        let input = serde_json::json!({"request":{"operation":"input"}});
+        let _inputs = admission
+            .lane("sdk_pty", &input)
+            .0
+            .try_acquire_many(4)
+            .unwrap();
         let ack = serde_json::json!({"request":{"operation":"acknowledge"}});
         let _ack = admission.lane("sdk_pty", &ack).0.try_acquire().unwrap();
         let _reply = admission

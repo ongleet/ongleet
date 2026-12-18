@@ -20,18 +20,19 @@ export function prepareTerminalRendering(term: Terminal, visible: () => boolean)
   const outputInterval = 1000 / 30;
   let disposed = false;
   let fullRedraw = false;
-  const invalidate = (forceAll = false) => {
+  let echoDeadline = -Infinity;
+  const invalidate = (forceAll = false, immediate = forceAll) => {
     if (disposed) return;
     fullRedraw ||= forceAll;
     if (!visible()) return;
     // Interactions bypass the output delay and share the next animation frame.
-    if (forceAll && timer !== undefined) {
+    if (immediate && timer !== undefined) {
       clearTimeout(timer);
       timer = undefined;
     }
     if (frame !== undefined || timer !== undefined) return;
     const delay = outputInterval - (performance.now() - lastPaint);
-    if (!forceAll && delay > 0) {
+    if (!immediate && delay > 0) {
       timer = setTimeout(() => {
         timer = undefined;
         invalidate();
@@ -63,11 +64,18 @@ export function prepareTerminalRendering(term: Terminal, visible: () => boolean)
       internals.lastCursorY = cursor.y;
       internals.cursorMoveEmitter.fire();
     }
-    invalidate();
+    // Give the first small response to a keystroke the next frame, keeping
+    // dirty-row rendering and the normal cap for sustained output.
+    const echo = args[0].length <= 512 && performance.now() <= echoDeadline;
+    echoDeadline = -Infinity;
+    invalidate(false, echo);
   };
   const subscriptions: { dispose(): void }[] = [];
   return {
     invalidate,
+    expectEcho() {
+      echoDeadline = performance.now() + 250;
+    },
     opened() {
       const renderer = term.renderer;
       if (!renderer) throw new Error('Ghostty renderer unavailable');

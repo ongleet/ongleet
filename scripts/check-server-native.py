@@ -101,7 +101,7 @@ def check(directory, binaries, use_ssh, processes):
     kind: terminal
     config:
       executable: /bin/sh
-      args: ['-c', 'echo $$ > terminal.pid; echo headless-ready; exec sleep 600']
+      args: ['-c', 'echo $$ > terminal.pid; yes 0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcd | head -c 262144; echo headless-ready; read word; echo "$word" > received; exec sleep 600']
 """)
     browser.invoke("create_session", {"name": "Server", "directory": str(directory), "projectId": project})
     browser.js("location.reload()")
@@ -120,6 +120,21 @@ def check(directory, binaries, use_ssh, processes):
     wait(lambda: browser.js("return !!document.querySelector('canvas')"), "reattached terminal")
     assert int(pid_file.read_text()) == pid
     os.kill(pid, 0)
+    wait(lambda: browser.js("""
+        const input = document.querySelector('[id^="tab-panel-"] textarea');
+        input?.focus();
+        return !!input && document.activeElement === input;
+    """), "terminal input focus")
+    # Wait until replay is complete before sending real WebKit keystrokes.
+    tab = cli("session", "list")["sessions"][0]["tabs"][0]["id"]
+    def restored():
+        result = subprocess.run([binaries / "ongleet", "--json", "tab", "state", str(tab)],
+                                env=env, capture_output=True, text=True)
+        return result.returncode == 0 and "headless-ready" in result.stdout
+    wait(restored, "replayed terminal marker", timeout=30)
+    browser.keys("orderedkeyboardburst1234567890\n")
+    received = directory / "received"
+    wait(lambda: received.exists() and received.read_text().strip() == "orderedkeyboardburst1234567890", "ordered PTY input")
     if use_ssh:
         assert not (Path(desktop["XDG_DATA_HOME"]) / "ongleet/workspaces.sqlite3").exists()
     cli("app", "quit", "--confirm")

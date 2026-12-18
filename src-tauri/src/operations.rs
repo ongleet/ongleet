@@ -448,6 +448,11 @@ pub async fn dispatch(
     let output = terminal_session::Channel::new(move |event| {
         peer.send(wire::Frame::Output(seq, json!(event)))
     });
+    let output = if args["windowed"] == true {
+        output.windowed()
+    } else {
+        output
+    };
     match name {
         "asset" => result(
             app.registry

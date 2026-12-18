@@ -30,7 +30,7 @@ for ownership, async contracts and the build-time boundary check.
 
 ## Bounds and recovery
 
-- Output: 16 KiB reads, one unacknowledged IPC envelope, 4 MiB byte/resize replay journal. Overflow discards replay and reports unavailable history. Exit draining permits another 1 MiB; excess is reported/discarded.
+- Output: 16 KiB reads, one unacknowledged IPC envelope locally or up to eight over SSH, 4 MiB byte/resize replay journal. Overflow discards replay and reports unavailable history. Exit draining permits another 1 MiB; excess is reported/discarded.
 - Input: 64 KiB frontend budget, 8 KiB native writes, one queued native request. A dedicated writer avoids blocking registry/WebView threads.
 - Scrollback: 2,000 lines. Hidden terminals parse/ACK without painting. A pinned-version adapter replaces the upstream perpetual frame loop with coalesced invalidation on output, selection, hover, scrolling and visibility changes; finite scroll/scrollbar animations remain. Process exit notifications replace per-terminal status polling.
 - Reload reattaches to existing live/exited PTYs. Replay suppresses input/query replies/resizing until ready; selection and scroll position are not restored.

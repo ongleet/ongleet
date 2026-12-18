@@ -14,6 +14,7 @@ import {
   UrlRegexProvider,
 } from 'ghostty-web';
 import wasmUrl from 'ghostty-web/ghostty-vt.wasm?url';
+import { TerminalInputQueue } from './input-queue';
 import { encodeKeys } from './keys';
 import { consumeOutput, initializeTerminal, SCROLLBACK_LINES } from '../../../byte-transport';
 import { prepareTerminalRendering } from '../../../terminal-rendering';
@@ -45,8 +46,7 @@ export class TerminalFrontend {
   private subscriptions: { dispose(): void }[] = [];
   private id?: number;
   private rendering?: ReturnType<typeof prepareTerminalRendering>;
-  private inputQueue: Promise<void> = Promise.resolve();
-  private queuedInput = 0;
+  private inputQueue?: TerminalInputQueue;
   private pasting = false;
   private visible = true;
   private fitVisible?: () => void;
@@ -271,7 +271,12 @@ export class TerminalFrontend {
     this.observer = new ResizeObserver(fitVisible);
     this.observer.observe(this.host);
     this.sdk.tab.setTitle(null);
-    this.subscriptions.push(term.onData((text) => this.send(text)));
+    this.subscriptions.push(
+      term.onData((text) => {
+        if (!this.replaying && text.length <= 16) this.rendering?.expectEcho();
+        this.send(text);
+      }),
+    );
     this.subscriptions.push(
       term.onResize(({ cols, rows }) => {
         if (this.id !== undefined && !this.replaying) {
@@ -419,6 +424,11 @@ export class TerminalFrontend {
         if (connection.replay) term.resize(connection.cols, connection.rows);
         // Publish the ID before waiting output handlers resume.
         this.id = connection.id;
+        this.inputQueue?.dispose();
+        this.inputQueue = new TerminalInputQueue(
+          (bytes) => this.sdk.pty.input(connection.id, bytes),
+          this.error,
+        );
         if (!this.replaying) this.history?.changed();
         return connection.id;
       });
@@ -476,23 +486,7 @@ export class TerminalFrontend {
 
   private sendBytes(bytes: Uint8Array) {
     if (this.id === undefined || this.replaying || this.disposed) return;
-    if (this.queuedInput + bytes.length > 65536) {
-      this.error('Input queue limit (64 KiB) exceeded');
-      return;
-    }
-    const id = this.id;
-    this.queuedInput += bytes.length;
-    this.inputQueue = this.inputQueue
-      .then(async () => {
-        if (this.id !== id) return;
-        for (let i = 0; i < bytes.length; i += 8192) {
-          await this.sdk.pty.input(id, Array.from(bytes.subarray(i, i + 8192)));
-        }
-      })
-      .catch(this.error)
-      .finally(() => {
-        this.queuedInput -= bytes.length;
-      });
+    this.inputQueue?.push(bytes);
   }
 
   async copy() {
@@ -614,6 +608,8 @@ export class TerminalFrontend {
   }
 
   private disposeEmulator() {
+    this.inputQueue?.dispose();
+    this.inputQueue = undefined;
     this.history?.dispose();
     this.history = undefined;
     this.observer?.disconnect();
