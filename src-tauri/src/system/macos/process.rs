@@ -71,6 +71,14 @@ impl ProcessService for super::Macos {
             command.current_dir(cwd);
         }
         match mode {
+            #[cfg(feature = "desktop")]
+            ProcessMode::Tunnel => {
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::inherit())
+                    .process_group(0);
+            }
             ProcessMode::Captured => {
                 command
                     .stdin(Stdio::null())
@@ -118,7 +126,12 @@ impl ProcessService for super::Macos {
         let child = command.spawn().map_err(|e| e.to_string())?;
         let mut child = OwnedChild {
             child,
-            terminate: matches!(mode, ProcessMode::Captured),
+            terminate: match mode {
+                ProcessMode::Captured => true,
+                #[cfg(feature = "desktop")]
+                ProcessMode::Tunnel => true,
+                _ => false,
+            },
         };
         let stdout = if let Some(pipe) = child.child.stdout.take() {
             nonblocking(&pipe)?;

@@ -182,7 +182,7 @@ def benchmark(browser, directory, cli, native_vt, rtt, predictive=False):
         print("PASS: provisional text excluded from CLI, mismatch removed and no-echo protected")
 
 
-def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, predictive, fragmented):
+def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, predictive, fragmented, ssh_profile):
     server = binaries / "ongleet-server"
     gui = binaries / "ongleet-gui"
     env = profile(directory / "workspace")
@@ -196,7 +196,7 @@ def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, pred
 
     assert cli("app", "status")["pid"] == host.pid
     assert subprocess.run([server], env=env, timeout=10).returncode != 0
-    forwarded = use_ssh or bool(rtt)
+    forwarded = use_ssh or ssh_profile or bool(rtt)
     desktop = profile(directory / "desktop") if forwarded else env.copy()
     desktop.update(DISPLAY=os.environ["DISPLAY"], GDK_BACKEND="x11")
     config = Path(desktop["XDG_CONFIG_HOME"]) / "ongleet/client.yaml"
@@ -209,6 +209,32 @@ def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, pred
         wait(relay.exists, "latency relay")
         target = relay
     config.write_text("server: " + (str(target) if forwarded else "local") + "\n")
+    profile_args = []
+    if ssh_profile:
+        # Stand in for OpenSSH's -L listener. Use the actual server handshake
+        # and WebView, with no external hosts, keys or host configuration.
+        profile_args = ["--profile", "fixture"]
+        profiles = config.parent / "profiles"
+        profiles.mkdir()
+        (profiles / "fixture.yaml").write_text(f"ssh: fixture\nsocket: {target}\n")
+        config.write_text("server: /unavailable.sock\n")
+        ledger = directory / "listeners"
+        shim = directory / "ssh"
+        shim.write_text(r"""#!/usr/bin/env python3
+import os, sys
+args = sys.argv[1:]
+assert args[-1] == "fixture" and "-N" in args
+assert "-oStrictHostKeyChecking=yes" in args and "-oBatchMode=yes" in args
+local, remote = args[args.index("-L")+1].split(":")
+with open(os.environ["SSH_FIXTURE_LOG"],"a") as log:
+    print(local, file=log)
+os.execlp("socat","socat",f"UNIX-LISTEN:{local},mode=600,fork",f"UNIX-CONNECT:{remote}")
+""")
+        shim.chmod(0o700)
+        desktop.update(PATH=f"{directory}:{desktop['PATH']}", SSH_FIXTURE_LOG=str(ledger))
+        assert subprocess.check_output([gui, "--list-profiles"], env=desktop, text=True).strip() == "fixture"
+        assert subprocess.run([gui, "--profile", "missing"], env=desktop, timeout=5).returncode != 0
+        assert not ledger.exists()
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
@@ -220,12 +246,12 @@ def check(directory, binaries, use_ssh, processes, native_vt, rtt, compare, pred
 
     def attach():
         result = browser.request("POST", "/session", {"capabilities": {"alwaysMatch": {
-            "webkitgtk:browserOptions": {"binary": str(gui)}}}}, session=False)
+            "webkitgtk:browserOptions": {"binary": str(gui), "args": profile_args}}}}, session=False)
         browser.session = result["sessionId"]
         wait(lambda: browser.js("return !!document.querySelector('[aria-label=\"Create session\"]:not(:disabled)')"), "desktop")
         assert browser.invoke("application_status")["standalone"]
         assert browser.invoke("forwarded_server") == forwarded
-        subprocess.run([gui, "--show"], env=desktop, check=True, timeout=10)
+        subprocess.run([gui, "--show", *profile_args], env=desktop, check=True, timeout=10)
 
     attach()
     project = browser.invoke("create_project", {"name": "Server", "rootDirectory": str(directory)})["projects"][-1]["id"]
@@ -324,6 +350,10 @@ finally:
         browser.request("DELETE", "")
     except RuntimeError:
         pass
+    if ssh_profile:
+        sockets = ledger.read_text().splitlines()
+        assert len(set(sockets)) == 2
+        wait(lambda: all(not Path(s).exists() for s in sockets), "profile socket cleanup")
     if native_vt:
         tab = cli("session", "list")["sessions"][0]["tabs"][0]["id"]
         started = time.monotonic()
@@ -366,7 +396,9 @@ finally:
     cli("app", "quit", "--confirm")
     assert host.wait(timeout=10) == 0
     wait(lambda: not Path(f"/proc/{pid}").exists(), "terminal cleanup")
-    assert subprocess.run([gui], env=desktop, timeout=10).returncode != 0
+    assert subprocess.run([gui, *profile_args], env=desktop, timeout=10).returncode != 0
+    if ssh_profile:
+        assert all(not Path(s).exists() for s in ledger.read_text().splitlines())
     print("PASS: standalone server, exclusive writer, detach, same PTY, CLI shutdown, no fallback")
 
 
@@ -378,6 +410,7 @@ if __name__ == "__main__":
     parser.add_argument("--rtt", type=int, choices=[20, 50, 100, 200], default=0)
     parser.add_argument("--native-vt", action="store_true")
     parser.add_argument("--ssh", action="store_true")
+    parser.add_argument("--ssh-profile", action="store_true", help="Test profile lifecycle with a local SSH stand-in")
     parser.add_argument("--bin", type=Path, default=Path("src-tauri/target/release"))
     args = parser.parse_args()
     if args.fragmented and (not args.native_vt or args.compare or args.predictive):
@@ -385,7 +418,7 @@ if __name__ == "__main__":
     processes = []
     with tempfile.TemporaryDirectory(prefix=".ongleet-standalone-", dir=Path("/run/user") / str(os.getuid())) as root:
         try:
-            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare or args.predictive, args.predictive, args.fragmented)
+            check(Path(root), args.bin.resolve(), args.ssh, processes, args.native_vt, args.rtt, args.compare or args.predictive, args.predictive, args.fragmented, args.ssh_profile)
         finally:
             for process in reversed(processes):
                 if process.poll() is None:

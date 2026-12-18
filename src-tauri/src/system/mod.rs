@@ -172,7 +172,7 @@ impl ControlEndpoint {
         Err("Forwarded server requires an absolute Unix socket path on Linux or macOS".into())
     }
 
-    #[cfg(feature = "server")]
+    #[cfg(any(feature = "server", all(feature = "desktop", unix)))]
     pub fn address(&self) -> Result<&str, String> {
         self.0
             .downcast_ref::<PathBuf>()
@@ -244,6 +244,8 @@ pub struct ProcessLaunch {
     pub cwd: Option<PathBuf>,
 }
 pub enum ProcessMode {
+    #[cfg(all(feature = "desktop", unix))]
+    Tunnel,
     Captured,
     Detached,
     TerminalApplication,

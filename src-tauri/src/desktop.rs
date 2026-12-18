@@ -18,12 +18,12 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
         .paths
         .data_directory(control::paths::APPLICATION_ID)?;
     let socket = services.paths.control_endpoint(&directory)?;
-    let args: Vec<_> = std::env::args().skip(1).collect();
+    let mut args: Vec<_> = std::env::args().skip(1).collect();
     if args == ["--server"] {
         return server::run(services, directory, socket, server::Mode::Managed);
     }
     if args == ["--help"] {
-        println!("Ongleet\n  (no arguments)  Start or show the application\n  --show          Show a running instance; fail if unavailable\n  --foreground    Keep the GUI attached to the launching terminal\n  --migrate       Migrate config/data and database schema without opening a window");
+        println!("Ongleet\n  (no arguments)  Start or show the application\n  --show          Show a running instance; fail if unavailable\n  --foreground    Keep the GUI attached to the launching terminal\n  --profile NAME  Connect through a named SSH profile\n  --list-profiles List SSH profiles without connecting\n  --migrate       Migrate config/data and database schema without opening a window");
         return Ok(());
     }
     if args == ["--migrate"] {
@@ -50,10 +50,31 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
         );
         return Ok(());
     }
+    let config = services.paths.config_directory()?;
+    if args == ["--list-profiles"] {
+        for name in client::profiles::list(&config)? {
+            println!("{name}");
+        }
+        return Ok(());
+    }
+    let profile = if let Some(index) = args.iter().position(|v| v == "--profile") {
+        if index + 1 == args.len() {
+            return Err("--profile requires a name".into());
+        }
+        args.remove(index);
+        Some(args.remove(index))
+    } else {
+        None
+    };
     if !args.is_empty() && args != ["--show"] && args != ["--foreground"] {
         return Err("Unknown arguments; use --help".into());
     }
-    let target = client::Target::load(&services.paths.config_directory()?)?;
+    let (target, mut tunnel) = if let Some(name) = profile {
+        let (target, tunnel) = client::profiles::open(&services, &config, &name)?;
+        (target, Some(tunnel))
+    } else {
+        (client::Target::load(&config)?, None)
+    };
     let forwarded = matches!(target, client::Target::Forwarded(_));
     if matches!(target, client::Target::Automatic) {
         if instance::show(services.transport.as_ref(), &socket).is_ok() {
@@ -163,7 +184,7 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
         })
         .build(context)
         .map_err(|e| e.to_string())?
-        .run(|app, event| {
+        .run(move |app, event| {
             if app
                 .state::<system::SystemServices>()
                 .desktop
@@ -183,6 +204,7 @@ pub(super) fn run(services: system::SystemServices) -> Result<(), String> {
             }
             if let tauri::RunEvent::Exit = event {
                 app.state::<window_state::WindowState>().save();
+                drop(tunnel.take());
             }
         });
     Ok(())

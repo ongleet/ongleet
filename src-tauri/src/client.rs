@@ -1,4 +1,5 @@
 //! Desktop bridge. Only this process owns the WebView and its channels.
+pub mod profiles;
 use super::*;
 use crate::core::desktop as desktop_input;
 use serde_json::Value;

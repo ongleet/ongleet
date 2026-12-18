@@ -159,7 +159,9 @@ or persistent daemon. Installed builds bundle their frontend and terminal assets
 with no Node or Vite runtime requirement.
 
 For a persistent workspace, use the [standalone server](docs/SERVER.md).
-The same desktop can connect locally or through an existing SSH tunnel.
+Start a [named SSH profile](docs/SERVER.md#ssh-profiles) with
+`ongleet-gui --profile work`. The desktop opens and closes its own SSH
+tunnel. Local launch and existing forwarded sockets remain available.
 
 By default, Ongleet starts its local server automatically. If the desktop client crashes,
 reopen Ongleet within two minutes to reconnect to the same processes. The server

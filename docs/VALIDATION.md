@@ -29,6 +29,20 @@ closing the test session and tunnel, a fresh SSH connection confirmed the
 same systemd user service PID, zero restarts and no remaining test data in
 sessions or archives. Reboot recovery was not tested.
 
+### Desktop-managed SSH profiles (2026-12-18)
+
+`xvfb-run -a python3 scripts/check-server-native.py --ssh-profile --native-vt --fragmented`
+uses a local socat stand-in for the OpenSSH listener. It verifies profile
+listing, missing-profile failure, precedence over client.yaml, activation,
+socket cleanup, same-PID reattachment and failure without local fallback.
+
+An additional Linux WebKitGTK test launched a named profile with real
+OpenSSH against an isolated OVH workspace. A second invocation with
+`--show` left only the original tunnel. Closing the window removed the
+SSH process and socket, preserved the remote server PID and created no
+local workspace database. macOS remains untested. Windows named pipes
+do not support this forwarding mode.
+
 ## Local server checks (2026-12-18)
 
 On Linux with a bundled frontend, run the following variants on private X11.

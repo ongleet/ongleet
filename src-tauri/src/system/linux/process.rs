@@ -71,6 +71,27 @@ impl ProcessService for super::Linux {
             command.current_dir(cwd);
         }
         match mode {
+            #[cfg(feature = "desktop")]
+            ProcessMode::Tunnel => {
+                command
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::null())
+                    .stderr(Stdio::inherit())
+                    .process_group(0);
+                // Do not leave a forwarding process behind if the desktop crashes.
+                let parent = std::process::id();
+                unsafe {
+                    command.pre_exec(move || {
+                        if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) < 0 {
+                            return Err(io::Error::last_os_error());
+                        }
+                        if libc::getppid() as u32 != parent {
+                            return Err(io::Error::from(io::ErrorKind::Interrupted));
+                        }
+                        Ok(())
+                    });
+                }
+            }
             ProcessMode::Captured => {
                 command
                     .stdin(Stdio::null())
@@ -118,7 +139,12 @@ impl ProcessService for super::Linux {
         let child = command.spawn().map_err(|e| e.to_string())?;
         let mut child = OwnedChild {
             child,
-            terminate: matches!(mode, ProcessMode::Captured),
+            terminate: match mode {
+                ProcessMode::Captured => true,
+                #[cfg(feature = "desktop")]
+                ProcessMode::Tunnel => true,
+                _ => false,
+            },
         };
         let stdout = if let Some(pipe) = child.child.stdout.take() {
             nonblocking(&pipe)?;

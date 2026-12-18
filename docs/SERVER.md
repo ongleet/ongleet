@@ -38,6 +38,51 @@ address without starting a second instance. Run `./ongleet app status` to
 check the live server and `./ongleet app quit --confirm` to stop it and its PTYs.
 The CLI always targets the workspace on the machine where the CLI runs.
 
+## SSH profiles
+
+On Linux or macOS, the desktop can open a dedicated OpenSSH tunnel to an
+already running standalone server. Use an SSH alias with a verified host key
+and noninteractive authentication, such as a key loaded in your SSH agent.
+The desktop must have access to the agent. Test the alias and get the
+remote socket address using the actual location of the server binary.
+
+```sh
+ssh my-host '~/.local/bin/ongleet-server --print-socket'
+```
+
+Create `profiles/work.yaml` in the desktop's Ongleet configuration directory
+(on Linux, usually `~/.config/ongleet/profiles/work.yaml`). Replace the
+example socket with the exact path printed above.
+
+```yaml
+ssh: my-host
+socket: /run/user/1001/ongleet-0123456789abcdef.sock
+```
+
+Use a separate file for each host or workspace. Names start with a letter
+or digit and may contain dots, underscores or hyphens. The SSH field takes
+an alias or `user@host`. Configure ports, identities and jump hosts in
+OpenSSH. Keep credentials out of these files.
+
+```sh
+ongleet-gui --list-profiles
+ongleet-gui --profile work
+ongleet-gui --profile work --show
+```
+
+Use `ongleet-gui --profile work` as a desktop shortcut command. Explicit
+profiles take precedence over `ONGLEET_SERVER` and `client.yaml` for that
+launch. Running without a profile keeps the usual connection settings.
+A failed profile exits without starting a local workspace. For diagnostics,
+run the same command in a terminal. Unknown host keys and password prompts
+require setting up the SSH connection outside Ongleet first.
+
+Ongleet uses a fresh Unix socket in the private runtime directory and
+starts OpenSSH without a remote command or agent forwarding. Closing the
+desktop stops its SSH process and removes the socket. Other tunnels and
+the standalone server continue running. If the connection drops, reopen
+the profile. The public CLI still addresses the local machine.
+
 ## Choose a desktop connection
 
 Set `server` in the desktop's `client.yaml` in the Ongleet configuration directory.
