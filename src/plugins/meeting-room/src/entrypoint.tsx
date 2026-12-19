@@ -8,6 +8,7 @@ import type { AgentTarget } from '../../../components/agent-recipient';
 import { SdkError, useSdk, useTabInteractions, type PluginSdk } from '../../../sdk';
 import type { PluginContentProps } from '../../types';
 import { deliveryText, MAX_MESSAGE_BYTES, RoomModel } from './model';
+import { MessageBody } from './MessageBody';
 import '../assets/meeting-room.css';
 
 type Delivery = { queued: number[]; skipped: { tabId: number; reason: string }[] };
@@ -48,6 +49,10 @@ async function deliver(
     }
   }
   return delivery;
+}
+
+function speakerColor(tabId: number | null) {
+  return tabId === null ? 'user' : `agent-${tabId % 5}`;
 }
 
 function Content({ tab, session, visible }: PluginContentProps) {
@@ -100,9 +105,11 @@ function Content({ tab, session, visible }: PluginContentProps) {
     };
   }, [sdk, session.id, tab.id]);
 
+  const followLatest = useRef(true);
   const lastId = room.room.messages.at(-1)?.id;
   useEffect(() => {
-    if (visible && log.current) log.current.scrollTop = log.current.scrollHeight;
+    if (visible && log.current && followLatest.current)
+      log.current.scrollTop = log.current.scrollHeight;
   }, [lastId, visible]);
 
   async function resolveAuthor(fromTabId: unknown) {
@@ -208,6 +215,7 @@ function Content({ tab, session, visible }: PluginContentProps) {
     }
   }
   async function send() {
+    followLatest.current = true;
     if (await act(() => post({ tabId: null, name: 'User' }, draft))) setDraft('');
   }
 
@@ -226,7 +234,7 @@ function Content({ tab, session, visible }: PluginContentProps) {
       <div className="meeting-room-toolbar">
         <ul className="meeting-room-participants" aria-label={t('Participants')}>
           {room.room.participants.map((participant) => (
-            <li key={participant.tabId}>
+            <li key={participant.tabId} data-speaker={speakerColor(participant.tabId)}>
               <span title={t('Tab {id}', { id: participant.tabId })}>{participant.name}</span>
               <Button
                 aria-label={t('Remove {name}', { name: participant.name })}
@@ -240,34 +248,38 @@ function Content({ tab, session, visible }: PluginContentProps) {
           ))}
           {!room.room.participants.length && <li className="muted">{t('No participants yet')}</li>}
         </ul>
-        <Select
-          aria-label={t('Agent to add')}
-          value={choice ?? ''}
-          disabled={disabled || !candidates.length}
-          onChange={(event) =>
-            setChoice(event.target.value ? Number(event.target.value) : undefined)
-          }
-        >
-          <option value="">
-            {candidates.length ? t('Add an agent…') : t('No other agent in this session')}
-          </option>
-          {candidates.map((target) => (
-            <option key={target.id} value={target.id}>
-              {target.name}
-            </option>
-          ))}
-        </Select>
-        <Button
-          disabled={disabled || choice === undefined}
-          onClick={() =>
-            void act(async () => {
-              await subscribe(choice!);
-              setChoice(undefined);
-            })
-          }
-        >
-          {t('Add')}
-        </Button>
+        {(candidates.length > 0 || !room.room.participants.length) && (
+          <>
+            <Select
+              aria-label={t('Agent to add')}
+              value={choice ?? ''}
+              disabled={disabled || !candidates.length}
+              onChange={(event) =>
+                setChoice(event.target.value ? Number(event.target.value) : undefined)
+              }
+            >
+              <option value="">
+                {candidates.length ? t('Add an agent…') : t('No other agent in this session')}
+              </option>
+              {candidates.map((target) => (
+                <option key={target.id} value={target.id}>
+                  {target.name}
+                </option>
+              ))}
+            </Select>
+            <Button
+              disabled={disabled || choice === undefined}
+              onClick={() =>
+                void act(async () => {
+                  await subscribe(choice!);
+                  setChoice(undefined);
+                })
+              }
+            >
+              {t('Add')}
+            </Button>
+          </>
+        )}
         <label className="meeting-room-pause">
           <Checkbox
             checked={room.room.paused}
@@ -277,16 +289,36 @@ function Content({ tab, session, visible }: PluginContentProps) {
           {t('Pause delivery')}
         </label>
       </div>
-      <ol className="meeting-room-log" ref={log} aria-label={t('Messages')} aria-live="polite">
+      <ol
+        className="meeting-room-log"
+        ref={log}
+        onScroll={(event) => {
+          const el = event.currentTarget;
+          followLatest.current = el.scrollHeight - el.scrollTop - el.clientHeight < 48;
+        }}
+        aria-label={t('Messages')}
+        aria-live="polite"
+      >
         {room.room.messages.map((message) => (
-          <li key={message.id} className={message.tabId === null ? 'meeting-room-user' : undefined}>
-            <div className="meeting-room-meta">
-              <strong>{message.tabId === null ? t('You') : message.author}</strong>
-              <span>
-                #{message.id} · {new Date(message.at).toLocaleTimeString()}
+          <li
+            key={message.id}
+            className="meeting-room-message"
+            data-speaker={speakerColor(message.tabId)}
+          >
+            {message.tabId !== null && (
+              <span className="meeting-room-avatar" aria-hidden="true">
+                {Array.from(message.author.trim()).slice(0, 2).join('')}
               </span>
+            )}
+            <div className="meeting-room-bubble">
+              <div className="meeting-room-meta">
+                <strong>{message.tabId === null ? t('You') : message.author}</strong>
+                <span>
+                  #{message.id} · {new Date(message.at).toLocaleTimeString()}
+                </span>
+              </div>
+              <MessageBody text={message.text} onError={setError} />
             </div>
-            <div className="meeting-room-text">{message.text}</div>
           </li>
         ))}
         {!room.loading && !room.room.messages.length && (
@@ -308,10 +340,10 @@ function Content({ tab, session, visible }: PluginContentProps) {
           aria-label={t('Message')}
           placeholder={t('Message all participants (Ctrl+Enter to send)')}
           value={draft}
-          disabled={disabled}
+          readOnly={disabled}
           onChange={(event) => setDraft(event.target.value)}
           onKeyDown={(event) => {
-            if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+            if (!disabled && event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
               event.preventDefault();
               void send();
             }
