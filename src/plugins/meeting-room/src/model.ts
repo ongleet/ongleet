@@ -168,7 +168,10 @@ export class RoomModel {
       room.messages.push(message);
       // Senders never receive their own message, even if subscribed.
       const recipients = room.participants.filter((p) => p.tabId !== author.tabId);
-      return { room, result: { message, recipients, paused: room.paused } };
+      return {
+        room,
+        result: { message, recipients, participants: room.participants, paused: room.paused },
+      };
     }, signal);
   }
 
@@ -217,11 +220,20 @@ export class RoomModel {
   }
 }
 
-/** Text typed into each recipient terminal; bounded well below the 8 KiB input limit. */
+/** Text typed into each recipient terminal; bounded below the 8 KiB input limit. */
 export function deliveryText(
   room: { tabId: number; name: string },
   message: RoomMessage,
   recipient: Participant,
+  participants: Participant[],
 ) {
-  return `[Meeting room "${room.name}" · tab ${room.tabId}] Message #${message.id} from ${message.author}${message.tabId ? ` (tab ${message.tabId})` : ''} to ${recipient.name}:\n${message.text}\n\n(You are subscribed to this meeting room as tab ${recipient.tabId}. Reply only when useful: ongleet room post ${room.tabId} --text "..." — everyone else in the room receives it; you never receive your own messages. History: ongleet room read ${room.tabId}. Leave: ongleet room leave ${room.tabId})`;
+  // Reserve space for the full message and all 16 tab IDs, even with multibyte names.
+  const roster = participants
+    .map(({ name, tabId }) => {
+      const chars = Array.from(name.replace(/\s+/g, ' '));
+      const label = chars.length > 32 ? chars.slice(0, 31).join('') + '…' : chars.join('');
+      return `${label} (tab ${tabId})`;
+    })
+    .join(', ');
+  return `[Meeting room "${room.name}" · tab ${room.tabId}] Message #${message.id} from ${message.author}${message.tabId ? ` (tab ${message.tabId})` : ''} to ${recipient.name}\nParticipants: ${roster}\n\n${message.text}\n\n(You are subscribed to this meeting room as tab ${recipient.tabId}. Reply only when useful: ongleet room post ${room.tabId} --text "..." — everyone else in the room receives it; you never receive your own messages. History: ongleet room read ${room.tabId}. Leave: ongleet room leave ${room.tabId})`;
 }

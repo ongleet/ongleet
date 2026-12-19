@@ -7,13 +7,7 @@ import { availableSendTargets } from '../../../components/tab-send';
 import type { AgentTarget } from '../../../components/agent-recipient';
 import { SdkError, useSdk, useTabInteractions, type PluginSdk } from '../../../sdk';
 import type { PluginContentProps } from '../../types';
-import {
-  deliveryText,
-  MAX_MESSAGE_BYTES,
-  RoomModel,
-  type Participant,
-  type RoomMessage,
-} from './model';
+import { deliveryText, MAX_MESSAGE_BYTES, RoomModel } from './model';
 import '../assets/meeting-room.css';
 
 type Delivery = { queued: number[]; skipped: { tabId: number; reason: string }[] };
@@ -24,22 +18,25 @@ async function deliver(
   sdk: PluginSdk,
   sessionId: number,
   room: { tabId: number; name: string },
-  message: RoomMessage,
-  recipients: Participant[],
+  { message, recipients, participants }: Awaited<ReturnType<RoomModel['post']>>,
 ): Promise<Delivery> {
   const delivery: Delivery = { queued: [], skipped: [] };
   if (!recipients.length) return delivery;
   const { tabs } = await sdk.tabs.list({ sessionId });
+  const present = participants.flatMap(({ tabId }) => {
+    const tab = tabs.find((t) => t.id === tabId && t.sessionId === sessionId);
+    return tab?.isOpen && tab.agentReceiver ? [{ tabId, name: tab.name }] : [];
+  });
   for (const recipient of recipients) {
-    const target = tabs.find((tab) => tab.id === recipient.tabId && tab.sessionId === sessionId);
-    if (!target?.isOpen || !target.agentReceiver) {
+    const target = present.find((p) => p.tabId === recipient.tabId);
+    if (!target) {
       delivery.skipped.push({ tabId: recipient.tabId, reason: 'unavailable' });
       continue;
     }
     try {
       agentQueues().enqueue(sessionId, recipient.tabId, {
         sourceId: room.tabId,
-        text: deliveryText(room, message, { ...recipient, name: target.name }),
+        text: deliveryText(room, message, target, present),
         label: `Meeting room ${room.name}: #${message.id}`,
       });
       delivery.queued.push(recipient.tabId);
@@ -128,7 +125,7 @@ function Content({ tab, session, visible }: PluginContentProps) {
           queued: [],
           skipped: result.recipients.map((p) => ({ tabId: p.tabId, reason: 'paused' })),
         }
-      : await deliver(sdk, session.id, identity, result.message, result.recipients);
+      : await deliver(sdk, session.id, identity, result);
     setStatus(
       result.paused
         ? t('Message #{id} saved; delivery is paused.', { id: result.message.id })

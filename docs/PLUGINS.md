@@ -190,6 +190,8 @@ work/idle gates, pause, uncertainty and restart rules as other queued sends.
 `--from none`, the message comes from the user, as do messages typed in the room.
 The sender is self-declared, not verified. Delivered text names the room, message
 ID and author, and tells the recipient how to reply, read history and leave.
+Each copy lists the names and tab IDs of subscribed agents open in the session
+with receiving enabled when the message was queued.
 
 `room` commands are shortcuts for the room's interactions: `post`
 (`{text, fromTabId?}` → `{id, deliveredTo, skipped}`), `subscribe`/`unsubscribe`

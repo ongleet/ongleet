@@ -62,6 +62,20 @@ assert.deepEqual(
   [1, 2, 3],
 );
 
+const identity = { tabId: 42, name: 'Design' };
+for (const post of [fromBob, fromUser, outsider]) {
+  const copy = deliveryText(identity, post.message, alice, post.participants);
+  assert.equal(
+    copy.split('\n')[1],
+    'Participants: Alice (tab 11), Bob renamed (tab 12), Carol (tab 13)',
+  );
+}
+
+const followUp = deliveryText(identity, fromUser.message, alice, fromUser.participants);
+assert.ok(followUp.includes('Status?'));
+assert.ok(!followUp.includes('Parser done'));
+assert.ok(followUp.includes('ongleet room read 42'));
+
 await assert.rejects(room.post(bob, '   '), /empty/);
 await assert.rejects(room.post(bob, 'é'.repeat(MAX_MESSAGE_BYTES / 2 + 1)), /4096/);
 
@@ -82,9 +96,14 @@ await room.setPaused(false);
 
 await room.unsubscribe(13);
 await room.unsubscribe(13);
+const afterLeave = await room.post(alice, 'After leave');
 assert.deepEqual(
-  (await room.post(alice, 'After leave')).recipients.map((p) => p.tabId),
+  afterLeave.recipients.map((p) => p.tabId),
   [12],
+);
+assert.equal(
+  deliveryText(identity, afterLeave.message, bob, afterLeave.participants).split('\n')[1],
+  'Participants: Alice (tab 11), Bob renamed (tab 12)',
 );
 
 // A failed write leaves the visible room unchanged and later writes still proceed.
@@ -127,10 +146,21 @@ const longest = {
   text: 'é'.repeat(MAX_MESSAGE_BYTES / 2),
   at: new Date().toISOString(),
 };
-const text = deliveryText({ tabId: 99999, name: 'é'.repeat(128) }, longest, {
-  tabId: 99999,
-  name: 'é'.repeat(128),
-});
+const fullRoom = Array.from({ length: MAX_PARTICIPANTS }, (_, i) => ({
+  tabId: Number.MAX_SAFE_INTEGER - i,
+  name: '😀'.repeat(64),
+}));
+const text = deliveryText(
+  { tabId: 99999, name: 'é'.repeat(128) },
+  longest,
+  {
+    tabId: 99999,
+    name: 'é'.repeat(128),
+  },
+  fullRoom,
+);
+for (const { tabId } of fullRoom) assert.ok(text.includes(`(tab ${tabId})`));
+assert.ok(text.includes(longest.text));
 assert.ok(new TextEncoder().encode(text).length <= 8191);
 assert.match(text, /ongleet room post 99999 --text/);
 console.log(`Meeting room model checks passed (${writes} writes).`);
