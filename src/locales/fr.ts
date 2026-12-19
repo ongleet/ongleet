@@ -53,6 +53,8 @@ export const fr: Record<string, string> = {
     'File en pause : livraison incertaine, aucun renvoi effectué',
   'Queue paused: messages could not be saved':
     'File en pause : impossible d’enregistrer les messages',
+  'Agent activity': 'Activité des agents',
+  'Delivery uncertain': 'Envoi incertain',
   'Queued message': 'Message en attente',
   'Send now': 'Envoyer maintenant',
   'Remove from queue': 'Retirer de la file',

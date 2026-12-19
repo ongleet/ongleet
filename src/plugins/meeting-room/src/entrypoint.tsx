@@ -1,13 +1,19 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { t } from '../../../i18n';
 import { Button, Select, TabPanel, Textarea } from '../../../components/Controls';
 import { Checkbox } from '../../../components/Checkbox';
 import { agentQueues } from '../../../components/agent-queue-service';
 import { availableSendTargets } from '../../../components/tab-send';
 import type { AgentTarget } from '../../../components/agent-recipient';
-import { SdkError, useSdk, useTabInteractions, type PluginSdk } from '../../../sdk';
+import {
+  SdkError,
+  useSdk,
+  useTabInteractions,
+  type AgentActivity,
+  type PluginSdk,
+} from '../../../sdk';
 import type { PluginContentProps } from '../../types';
-import { deliveryText, MAX_MESSAGE_BYTES, RoomModel } from './model';
+import { deliveryText, MAX_MESSAGE_BYTES, RoomModel, type Participant } from './model';
 import { MessageBody } from './MessageBody';
 import '../assets/meeting-room.css';
 
@@ -55,6 +61,52 @@ function speakerColor(tabId: number | null) {
   return tabId === null ? 'user' : `agent-${tabId % 5}`;
 }
 
+type MeetingTarget = AgentTarget & { codexActivity: AgentActivity | null };
+
+const activityLabels = {
+  working: 'Working',
+  starting: 'Starting',
+  idle: 'Idle',
+  question: 'Waiting for input',
+  approval: 'Awaiting approval',
+  stopped: 'Stopped',
+  unknown: 'Unknown',
+  unavailable: 'Agent unavailable',
+};
+
+function ParticipantStatus({
+  sessionId,
+  roomId,
+  participant,
+  target,
+  loaded,
+}: {
+  sessionId: number;
+  roomId: number;
+  participant: Participant;
+  target?: MeetingTarget;
+  loaded: boolean;
+}) {
+  const { tabId } = participant;
+  const activity = target?.codexActivity ?? (loaded && !target ? 'unavailable' : 'unknown');
+  const queues = agentQueues();
+  const delivery = useSyncExternalStore(queues.subscribe, () => {
+    const queue = queues.get(sessionId, tabId);
+    const item = queue?.items.find((item) => item.sourceId === roomId);
+    if (!item) return null;
+    if (item.state === 'uncertain') return 'Delivery uncertain';
+    if (item.state === 'sending') return 'Sending…';
+    return queue?.paused ? 'Queue paused' : 'Queued message';
+  });
+  return (
+    <li data-speaker={speakerColor(tabId)} data-activity={activity}>
+      <strong title={t('Tab {id}', { id: tabId })}>{target?.name ?? participant.name}</strong>
+      <span>{t(activityLabels[activity])}</span>
+      {delivery && <span>· {t(delivery)}</span>}
+    </li>
+  );
+}
+
 function Content({ tab, session, visible }: PluginContentProps) {
   const sdk = useSdk();
   const [, render] = useState(0);
@@ -68,7 +120,7 @@ function Content({ tab, session, visible }: PluginContentProps) {
         () => render((value) => value + 1),
       ),
   );
-  const [targets, setTargets] = useState<AgentTarget[]>([]);
+  const [targets, setTargets] = useState<MeetingTarget[] | null>(null);
   const [choice, setChoice] = useState<number>();
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
@@ -88,9 +140,11 @@ function Content({ tab, session, visible }: PluginContentProps) {
     const refresh = () =>
       void availableSendTargets(sdk.tabs, session.id, tab.id)
         .then((list) => {
-          if (active) setTargets(list.map(({ id, name }) => ({ id, name })));
+          if (active) setTargets(list);
         })
-        .catch(() => {});
+        .catch(() => {
+          if (active) setTargets(null);
+        });
     void sdk.storage
       .subscribe(refresh)
       .then((unsubscribe) => {
@@ -219,7 +273,7 @@ function Content({ tab, session, visible }: PluginContentProps) {
     if (await act(() => post({ tabId: null, name: 'User' }, draft))) setDraft('');
   }
 
-  const candidates = targets.filter(
+  const candidates = (targets ?? []).filter(
     (target) => !room.room.participants.some((p) => p.tabId === target.id),
   );
   const draftBytes = encoder.encode(draft.trim()).length;
@@ -329,6 +383,20 @@ function Content({ tab, session, visible }: PluginContentProps) {
           </li>
         )}
       </ol>
+      {visible && room.room.participants.length > 0 && (
+        <ul className="meeting-room-activity" aria-label={t('Agent activity')} aria-live="polite">
+          {room.room.participants.map((participant) => (
+            <ParticipantStatus
+              key={participant.tabId}
+              sessionId={session.id}
+              roomId={tab.id}
+              participant={participant}
+              loaded={targets !== null}
+              target={targets?.find((target) => target.id === participant.tabId)}
+            />
+          ))}
+        </ul>
+      )}
       <form
         className="meeting-room-composer"
         onSubmit={(event) => {

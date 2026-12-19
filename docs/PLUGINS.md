@@ -186,6 +186,10 @@ The chat displays Markdown, including tables and fenced code blocks. It displays
 image descriptions without fetching images. History and agent deliveries retain
 the original Markdown.
 
+Below the conversation, each participant shows its current tab activity and
+any pending delivery from this room. A working agent may be busy with another
+task. The activity indicator cannot confirm that a reply is being written.
+
 Each post is saved first, then one copy is queued for every participant except
 the sender (`fromTabId`). The shared agent queue types it into the recipient
 terminal with Enter once that agent is idle, so delivery follows the same

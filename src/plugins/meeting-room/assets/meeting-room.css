@@ -237,3 +237,58 @@
   background: var(--accent);
   filter: brightness(1.1);
 }
+
+.meeting-room-activity {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 20px;
+  width: min(960px, 96%);
+  max-height: 15%;
+  overflow: auto;
+  margin: 0 auto;
+  padding: 6px 4px;
+  list-style: none;
+  color: var(--muted);
+  font-size: 12px;
+}
+.meeting-room-activity li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.meeting-room-activity strong {
+  max-width: 18ch;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--speaker);
+}
+.meeting-room-activity li::before {
+  content: '';
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  border: 1px solid currentColor;
+}
+.meeting-room-activity [data-activity='working'] {
+  color: var(--text);
+}
+.meeting-room-activity [data-activity='working']::before {
+  background: var(--speaker);
+  border-color: var(--speaker);
+}
+.meeting-room-activity :is([data-activity='question'], [data-activity='approval']) {
+  color: var(--warning);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .meeting-room-activity [data-activity='working']::before {
+    animation: meeting-room-pulse 1.4s ease-in-out infinite alternate;
+  }
+}
+@keyframes meeting-room-pulse {
+  to {
+    opacity: 0.35;
+  }
+}
