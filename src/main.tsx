@@ -1,3 +1,4 @@
+import { advanceQueue, initialQueue, type ResumeQueue } from './session-resume';
 import { connectWeb, restored } from './web';
 import { open, invoke, listen } from './backend';
 import { usePluginCatalog } from './plugins';
@@ -246,6 +247,7 @@ function SessionEditor({
 }
 
 function SessionPane({
+  deferred,
   session,
   visible,
   statuses,
@@ -260,6 +262,7 @@ function SessionPane({
   configureTab,
   archives,
 }: {
+  deferred?: ReadonlySet<number>;
   configureSession: () => void;
   configureTab: (tab: PluginTab) => void;
   archives: () => void;
@@ -278,6 +281,7 @@ function SessionPane({
   const [sharedSettingsTab, setSharedSettingsTab] = useState<number | null>(null);
   const sessionMenu = useRef<HTMLDetailsElement>(null);
   const openTabs = session.tabs.filter((tab) => tab.isOpen);
+  const mountedTabs = openTabs.filter((tab) => !deferred?.has(tab.id));
   const openedTabs = useOpeningHighlight(openTabs.map((tab) => tab.id));
   const layout = session.pluginData?.['ongleet.layout']?.value;
   const split = !!layout?.direction;
@@ -788,7 +792,7 @@ function SessionPane({
           <p>{t('No open tabs. Open the ⋮ menu to create a tab.')}</p>
         </div>
       )}
-      {openTabs.map((tab) => (
+      {mountedTabs.map((tab) => (
         <div
           key={tab.id}
           className={`group-content group-${Number(secondary.includes(tab.id))}`}
@@ -918,6 +922,20 @@ function App() {
   });
   const [defaults, setDefaults] = useState<[string, string]>(['', '']);
   const [statuses, setStatuses] = useState<Record<number, ProcessStatus | null>>({});
+  const [resumeQueue, setResumeQueue] = useState<ResumeQueue>();
+  useEffect(() => {
+    if (!appearanceReady || !resumeQueue?.length) return;
+    const advance = () => {
+      const now = performance.now();
+      setResumeQueue((current) => current && advanceQueue(current, state, statuses, now));
+    };
+    advance();
+    const deadline = Math.min(...resumeQueue.map((batch) => batch.until ?? Infinity));
+    if (Number.isFinite(deadline)) {
+      const timer = setTimeout(advance, Math.max(0, Math.ceil(deadline - performance.now())) + 1);
+      return () => clearTimeout(timer);
+    }
+  }, [appearanceReady, resumeQueue, state, statuses]);
   const [editor, setEditor] = useState<Session | 'new' | null>(null);
   const [newProjectId, setNewProjectId] = useState<number | null>(null);
   const [groupEditorView, setGroupEditorView] = useState<'general' | 'actions'>('general');
@@ -943,6 +961,7 @@ function App() {
     setStatuses((previous) => {
       const old = previous[id];
       if (
+        old !== undefined &&
         old?.state === status?.state &&
         (old?.state !== 'exited' || status?.state !== 'exited' || old.code === status.code)
       )
@@ -992,6 +1011,7 @@ function App() {
         }
         unread.current = count;
       }
+      setResumeQueue((current) => current ?? initialQueue(snapshot));
       setState(snapshot);
       const openIds = new Set(
         snapshot.sessions.flatMap((session) =>
@@ -1344,6 +1364,11 @@ function App() {
         {appearanceReady &&
           state.sessions.map((session) => (
             <SessionPane
+              deferred={
+                resumeQueue?.find(
+                  (batch) => batch.session === session.id && batch.until === undefined,
+                )?.tabs
+              }
               key={session.id}
               configureTab={setConfigurationTab}
               archives={() => setShowArchives(true)}

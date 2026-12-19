@@ -179,8 +179,15 @@ with your terminal tab ID. After replay overflow, the desktop can recover
 the active screen and up to 2,000 history lines from a bounded snapshot.
 The default build continues to use the replay behavior described above.
 
-Restart can relaunch eligible commands as **new processes**. Archives keep session
-and tab definitions for 30 days, without live processes or terminal checkpoints.
+Restart can relaunch eligible commands as **new processes**. Ongleet starts
+the selected session first and then restores one background session at a time.
+Selecting another session starts it immediately and leaves running terminals
+alone. Ongleet waits up to ten seconds per session for terminal startup and
+Codex or Claude readiness so a prompt cannot block the rest of the queue.
+Reconnecting to existing processes bypasses this queue.
+
+Archives keep session and tab definitions for 30 days, without live processes
+or terminal checkpoints.
 The window close button and **Application → Quit** both save state and exit
 immediately after confirmation, terminating managed terminal processes. Session
 metadata operations never create, move or delete working directories.

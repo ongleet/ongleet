@@ -37,6 +37,8 @@ jobs:
           mise exec -- node --test scripts/check-system-boundaries.test.mjs
       - name: Build production frontend
         run: mise exec -- npm run build
+      - name: Check session resume priority
+        run: mise exec -- node scripts/check-session-resume.mjs
       - name: Prepare delegated cgroup on the disposable runner
         run: |
           uid=$(id -u)

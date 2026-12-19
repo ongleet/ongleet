@@ -103,7 +103,10 @@ export function TerminalContent({
         if (!disposed) setInteractionReady(true);
       })
       .catch((error) => {
-        if (!disposed) report(error);
+        if (!disposed) {
+          reportStatus(tab.id, null);
+          report(error);
+        }
       })
       .finally(() => {
         clearTimeout(timer);

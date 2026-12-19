@@ -15,6 +15,20 @@ native = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(native)
 directory = Path(tempfile.mkdtemp(prefix='terminal-startup-validation-'))
 directory.chmod(0o700)
+# Hold the selected session at a real wrapper's consent gate. A different
+# session must jump the queue on focus without releasing all background PTYs.
+agent = directory / 'codex'
+agent.write_text("""#!/usr/bin/python3
+import os, time
+from pathlib import Path
+root = Path(os.environ['TERMINAL_VALIDATION_RUN'])
+(root / 'waiting').touch()
+while not (root / 'ready').exists():
+    time.sleep(.025)
+print(chr(27) + ']7501;state=idle:app=codex' + chr(7), end='', flush=True)
+time.sleep(180)
+""")
+agent.chmod(0o700)
 data = directory / 'data/ongleet'
 data.mkdir(parents=True)
 c = sqlite3.connect(data / 'workspaces.sqlite3')
@@ -26,7 +40,8 @@ for session in range(1, 7):
     c.execute('insert into sessions (id,name,base_directory,display_order,selected_tab_id,project_id,pull_request_json) values (?,?,?, ?,NULL,1,NULL)', (session, 'Fixture ' + str(session), str(directory), session - 1))
     for index in range(2):
         tab = (session - 1) * 2 + index + 1
-        c.execute("insert into tab_definitions (id,session_id,name,kind,config_json,display_order) values (?,?,?,'terminal',?,?)", (tab, session, 'Probe ' + str(tab), json.dumps(config), index))
+        launch = {'version': 1, 'config': {'executable': 'ong-codex', 'args': []}} if tab == 12 else config
+        c.execute("insert into tab_definitions (id,session_id,name,kind,config_json,display_order) values (?,?,?,'terminal',?,?)", (tab, session, 'Probe ' + str(tab), json.dumps(launch), index))
         c.execute('insert into open_tabs values (?,?)', (tab, int(tab != 11)))
         history = data / 'terminal-history' / str(session)
         history.mkdir(parents=True, exist_ok=True)
@@ -47,7 +62,7 @@ project_actions = [
     {'id': 'nonzero', 'name': 'Nonzero exit', 'kind': 'terminal', 'config': {'executable': '/usr/bin/python3', 'args': ['-c', 'raise SystemExit(23)']}},
 ]
 (configdir / 'actions.yaml').write_text(json.dumps({'actions': project_actions}))
-env = dict(os.environ, XDG_DATA_HOME=str(directory / 'data'), XDG_CONFIG_HOME=str(directory / 'config'), XDG_CACHE_HOME=str(directory / 'cache'), GDK_BACKEND='x11', TAURI_WEBVIEW_AUTOMATION='true', TERMINAL_VALIDATION_RUN=str(directory))
+env = dict(os.environ, PATH=str(directory) + os.pathsep + os.environ["PATH"], XDG_DATA_HOME=str(directory / 'data'), XDG_CONFIG_HOME=str(directory / 'config'), XDG_CACHE_HOME=str(directory / 'cache'), GDK_BACKEND='x11', TAURI_WEBVIEW_AUTOMATION='true', TERMINAL_VALIDATION_RUN=str(directory))
 with socket.socket() as s:
     s.bind(('127.0.0.1', 0))
     port = s.getsockname()[1]
@@ -58,6 +73,16 @@ with (directory / 'driver.log').open('w') as log:
         native.wait_for(lambda: client.request('GET', '/status', session=False), 'driver')
         started = client.request('POST', '/session', {'capabilities': {'alwaysMatch': {'webkitgtk:browserOptions': {'binary': args.application}}}}, session=False)
         client.session = started['sessionId']
+        native.wait_for(lambda: (directory / 'waiting').exists(), 'selected session first')
+        assert client.invoke('application_status')['runningTerminals'] == 1
+        client.click("//button[contains(@class,'session-choice')][.//span[normalize-space()='Fixture 4']]", 'xpath')
+        native.wait_for(lambda: all((client.state(i) or {}).get('sessionId') for i in [7, 8]), 'focused session priority', timeout=5)
+        assert client.invoke('application_status')['runningTerminals'] == 3
+        assert not client.state(1)
+        client.click("//button[contains(@class,'session-choice')][.//span[normalize-space()='Fixture 6']]", 'xpath')
+        (directory / 'ready').touch()
+        native.wait_for(lambda: client.invoke('application_status')['runningTerminals'] == 11, 'agent readiness resumes background sessions', timeout=6)
+        print('PASS: selected session first, focus promotion and agent readiness', flush=True)
         native.wait_for(lambda: client.js('return !!document.querySelector(".titlebar-menu .app-menu-items > button:last-of-type:not(:disabled)")'), 'restoration', timeout=40)
         native.wait_for(lambda: all((client.state(tab) and client.state(tab).get('sessionId') and (not client.state(tab)['replaying']) for tab in list(range(1, 11)) + [12])), 'all eleven restored PTYs', timeout=40)
         original_runtime = client.state(12)['sessionId']
@@ -98,7 +123,7 @@ with (directory / 'driver.log').open('w') as log:
             assert client.invoke('application_status')['runningTerminals'] == 11
             snapshot = client.invoke('sessions')
             failed = next(t for session in snapshot['sessions'] for t in session['tabs'] if t['id'] == tab_id)
-            assert not failed['resumeOnStart'], 'Failed launch remained restart-eligible'
+            assert failed['resumeOnStart'], 'Failed launch lost its restart intent'
             client.click(f'#tab-{tab_id} + .tab-close')
             native.wait_for(lambda: client.js('return !document.getElementById("tab-"+arguments[0])', tab_id), 'failed tab closes')
         assert not renamed_source.exists() and (directory / 'after-rename').is_dir()
