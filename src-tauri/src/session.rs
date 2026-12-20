@@ -1051,7 +1051,7 @@ impl SessionRegistry {
         if let Some(activity) =
             crate::codex::activity_for_provider(data, session_id, tab_id, launch, provider)?
         {
-            self.runtime.codex_activity.insert(tab_id, activity);
+            self.runtime.set_activity(tab_id, activity);
             let mut completed = false;
             if let Some(count) = crate::codex::completed_turns_for_provider(
                 data, session_id, tab_id, launch, provider,

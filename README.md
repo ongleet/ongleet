@@ -60,7 +60,8 @@ input and conversation guarantees.
 
 Session tags surface activity and review status in the sidebar. Unread notification
 badges appear on tabs and show their total on each session. Codex and Claude Code responses completed
-while a tab is hidden or the application is unfocused add a notification; viewing
+while a tab is hidden or the application is unfocused add a notification, as do
+agent questions and approval requests (including OpenCode). Viewing
 the tab in the focused window clears its unread count. Counts reset on app restart. Reorder sessions
 and tabs, fold projects, and choose from six appearance presets shared by the app,
 editor and diff viewer. New terminals use the selected palette; existing terminal

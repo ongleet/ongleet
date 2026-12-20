@@ -273,8 +273,7 @@ impl SessionRegistry {
                 .is_some_and(|s| *s != crate::codex::Activity::Stopped)
         {
             self.runtime
-                .codex_activity
-                .insert(tab_id, crate::codex::Activity::Stopped);
+                .set_activity(tab_id, crate::codex::Activity::Stopped);
         }
         Ok(status)
     }

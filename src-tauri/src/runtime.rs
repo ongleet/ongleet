@@ -160,6 +160,20 @@ impl RuntimeState {
         }
         snapshot
     }
+    /// Record agent activity, badging unviewed tabs when it starts waiting on the user.
+    pub(crate) fn set_activity(&mut self, id: u64, activity: crate::codex::Activity) {
+        use crate::codex::Activity::{Approval, Question};
+        let previous = self.codex_activity.insert(id, activity.clone());
+        if !matches!(activity, Question | Approval) {
+            if let Some(entries) = self.tab_notifications.get_mut(&id) {
+                entries.remove("agent-question");
+            }
+        } else if previous != Some(activity) && !self.focused_tabs.contains(&id) {
+            let entries = self.tab_notifications.entry(id).or_default();
+            entries.insert("agent-question".into(), 1);
+        }
+    }
+
     pub(crate) fn set_notification(
         &mut self,
         id: u64,
@@ -443,6 +457,31 @@ mod tests {
         drop(runtime);
         assert!(process.cancel.load(Ordering::Acquire));
         assert!(http.cancel.load(Ordering::Acquire));
+    }
+
+    #[test]
+    fn waiting_agents_badge_unviewed_tabs_until_answered_or_viewed() {
+        use crate::codex::Activity::{Approval, Question, Working};
+        let mut runtime = RuntimeState::default();
+        let badged = |runtime: &RuntimeState| {
+            runtime
+                .tab_notifications
+                .get(&1)
+                .is_some_and(|entries| entries.contains_key("agent-question"))
+        };
+        for waiting in [Question, Approval] {
+            runtime.set_activity(1, waiting);
+            assert!(badged(&runtime));
+            runtime.set_activity(1, Working);
+            assert!(!badged(&runtime));
+        }
+        runtime.set_activity(1, Question);
+        runtime.focus_notification(1, true);
+        runtime.set_activity(1, Approval);
+        assert!(!badged(&runtime));
+        runtime.focus_notification(1, false);
+        runtime.set_activity(1, Approval);
+        assert!(!badged(&runtime));
     }
 
     #[test]

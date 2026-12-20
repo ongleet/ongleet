@@ -580,6 +580,10 @@ stops do not. The registry tracks the last observed sequence per launch, so
 coalesced activity updates preserve counts without repeated delivery duplicates.
 No transcript parsing, desktop notification permission or polling is required.
 
+Entering `question` or `approval` on an unviewed wrapper tab sets the
+`agent-question` key. Leaving both states, or exiting, removes it; repeated events
+in the same state do not restore an acknowledged badge.
+
 ## Claude Code wrapper
 
 `codex.rs` shares bounded mapping writes, locks, generation tokens, notifications
