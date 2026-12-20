@@ -1,20 +1,17 @@
-#[path = "../../codex.rs"]
 mod codex;
 #[allow(dead_code)]
-#[path = "../../control/mod.rs"]
 mod control;
 #[allow(dead_code)]
-#[path = "../../control/paths.rs"]
+#[path = "control/paths.rs"]
 mod paths;
 #[allow(dead_code)]
-#[path = "../../system/mod.rs"]
 mod system;
 
-fn run_wrapper(flag: &str) {
+fn run_wrapper(flag: &str, services: fn() -> system::SystemServices) {
     if system::run_helper_if_requested() {
         return;
     }
-    let services = system::services();
+    let services = services();
     if codex::run_if_requested(&services) {
         return;
     }
