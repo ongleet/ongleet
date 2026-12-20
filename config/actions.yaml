@@ -25,6 +25,14 @@ actions:
       executable: ong-claude
       args: []
       env: {}
+  - id: opencode
+    name: OpenCode
+    kind: terminal
+    config:
+      agentReceiver: true
+      executable: ong-opencode
+      args: []
+      env: {}
   - id: files
     name: Files
     kind: files

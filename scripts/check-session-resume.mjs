@@ -6,11 +6,12 @@ function tab(id, executable = 'sh') {
 }
 const codex = tab(21, '/usr/bin/ong-codex');
 const claude = tab(22, 'ong-claude');
+const opencode = tab(23, 'ong-opencode.exe');
 const workspace = {
   selectedId: 2,
   sessions: [
     { id: 1, tabs: [tab(11), tab(12)] },
-    { id: 2, tabs: [codex, claude] },
+    { id: 2, tabs: [codex, claude, opencode] },
     { id: 3, tabs: [tab(31)] },
     { id: 4, tabs: [tab(41)] },
     {
@@ -41,7 +42,7 @@ function step(now, expected) {
   assert.equal(advanceQueue(queue, workspace, statuses, now), queue);
 }
 step(0, [2]);
-statuses[21] = statuses[22] = running;
+statuses[21] = statuses[22] = statuses[23] = running;
 step(50, [2]);
 codex.codexActivity = 'starting';
 claude.codexActivity = 'idle';
@@ -53,6 +54,8 @@ step(250, [2]);
 workspace.selectedId = 2;
 step(300, [2]);
 codex.codexActivity = 'question';
+step(325, [2]);
+opencode.codexActivity = 'idle';
 step(350, [1]);
 statuses[11] = running;
 step(400, [1]);

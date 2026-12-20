@@ -10,7 +10,7 @@ import tempfile
 import zipfile
 
 
-EXECUTABLES = ("ongleet-gui.exe", "ongleet.exe", "ong-codex.exe", "ong-claude.exe")
+EXECUTABLES = ("ongleet-gui.exe", "ongleet.exe", "ong-codex.exe", "ong-claude.exe", "ong-opencode.exe")
 
 
 def smoke_test(directory: Path, isolated: Path) -> None:
@@ -32,7 +32,7 @@ def smoke_test(directory: Path, isolated: Path) -> None:
             timeout=35, check=False,
         )
 
-    for name in ("ongleet.exe", "ong-codex.exe", "ong-claude.exe"):
+    for name in ("ongleet.exe", "ong-codex.exe", "ong-claude.exe", "ong-opencode.exe"):
         result = run(name, "--help")
         if result.returncode != 0 or name.removesuffix(".exe") not in result.stdout:
             raise RuntimeError(f"Staged {name} help failed: {result.returncode}\n"
@@ -45,7 +45,7 @@ def smoke_test(directory: Path, isolated: Path) -> None:
     response = json.loads(result.stderr)
     if response.get("ok") is not False or response.get("error", {}).get("code") != "unavailable":
         raise RuntimeError(f"Expected structured unavailable response: {response!r}")
-    print("Staged CLI/Codex help and isolated unavailable-instance checks passed")
+    print("Staged CLI/agent help and isolated unavailable-instance checks passed")
 
 
 def package(binary_directory: Path, output: Path) -> None:

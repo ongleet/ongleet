@@ -615,6 +615,24 @@ fn claude_hooks_track_readiness_questions_failures_and_notifications() {
 }
 
 #[test]
+fn opencode_ignores_snapshots_from_a_previous_launch_or_after_exit() {
+    let fixture = Fixture::new();
+    let system = crate::system::services();
+    let path = fixture.0.join("2.json");
+    let old = begin(&system, &path, false).unwrap();
+    let current = begin(&system, &path, false).unwrap();
+    let snapshot = br#"{"session":"ses_stale","activity":"working","completed":1}"#;
+    opencode::record(&system, &path, &old.launch, &snapshot[..]).unwrap();
+    assert_eq!(read_state(&path).unwrap().activity, Activity::Starting);
+    stopped(&system, &path, &current.launch).unwrap();
+    opencode::record(&system, &path, &current.launch, &snapshot[..]).unwrap();
+    let saved = read_state(&path).unwrap();
+    assert_eq!(saved.activity, Activity::Stopped);
+    assert_eq!(saved.conversation, None);
+    assert_eq!(saved.completed_turns, 0);
+}
+
+#[test]
 fn provider_readers_do_not_mix_conversations_for_the_same_tab() {
     let fixture = Fixture::new();
     let system = crate::system::services();

@@ -126,7 +126,7 @@ impl RuntimeState {
                     tab.program_status =
                         crate::terminal_session::program_status::Record::from_activity(
                             activity,
-                            crate::session::is_claude_tab(tab),
+                            crate::session::activity_provider(tab),
                         )
                         .into_iter()
                         .collect();
@@ -148,12 +148,13 @@ impl RuntimeState {
                 !tag.name.eq_ignore_ascii_case("Codex")
                     && !tag.name.eq_ignore_ascii_case("Claude Code")
                     && !tag.name.eq_ignore_ascii_case("Claude")
+                    && !tag.name.eq_ignore_ascii_case("OpenCode")
             });
-            if let Some(tag) = crate::session::codex_summary(&session.tabs) {
-                session.tags.push(tag);
-            }
-            if let Some(tag) = crate::session::agent_summary(&session.tabs, true) {
-                session.tags.push(tag);
+            use crate::codex::Provider;
+            for provider in [Provider::Codex, Provider::Claude, Provider::OpenCode] {
+                if let Some(tag) = crate::session::agent_summary(&session.tabs, provider) {
+                    session.tags.push(tag);
+                }
             }
             session.tags.sort_by(|a, b| b.priority.cmp(&a.priority));
         }

@@ -47,14 +47,20 @@ impl Image {
             let path = path?;
             let identity = file_identity(&path)?;
             let directory = path.parent().ok_or("Application directory unavailable")?;
-            let siblings = ["ongleet-gui", "ongleet", "ong-codex", "ong-claude"]
-                .into_iter()
-                .map(|name| {
-                    let path = directory.join(name);
-                    let identity = file_identity(&path).ok();
-                    (path, identity)
-                })
-                .collect();
+            let siblings = [
+                "ongleet-gui",
+                "ongleet",
+                "ong-codex",
+                "ong-claude",
+                "ong-opencode",
+            ]
+            .into_iter()
+            .map(|name| {
+                let path = directory.join(name);
+                let identity = file_identity(&path).ok();
+                (path, identity)
+            })
+            .collect();
             Ok((path, identity, siblings))
         })())
     }
@@ -178,7 +184,10 @@ impl SystemPaths for super::Macos {
         self.image.verified()
     }
     fn sibling_executable(&self, name: &str) -> Result<PathBuf, String> {
-        if !matches!(name, "ongleet" | "ongleet-gui" | "ong-codex" | "ong-claude") {
+        if !matches!(
+            name,
+            "ongleet" | "ongleet-gui" | "ong-codex" | "ong-claude" | "ong-opencode"
+        ) {
             return Err("Unknown bundled executable".into());
         }
         Ok(self

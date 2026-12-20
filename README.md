@@ -73,6 +73,9 @@ See the [illustrated user guide](docs/USER_GUIDE.md) for a walkthrough of each t
 The default Claude action uses `ong-claude` for per-tab conversation restoration,
 automatic restart and activity indicators. See the [usage guide](docs/USAGE.md#claude-code-conversation-restoration).
 
+The [OpenCode action](docs/USAGE.md#opencode-conversation-restoration) provides
+the same features through `ong-opencode` and the OpenCode v2 terminal plugin API.
+
 ## Let your agent drive
 
 Agents discover available tools through the CLI.
@@ -252,7 +255,7 @@ sudo apt install ./src-tauri/target/release/bundle/deb/Ongleet_0.1.0_amd64.deb
 ```
 
 Use the filename emitted by the build. Launch **Ongleet** from the desktop menu or
-run `ongleet-gui`; the package also installs `ongleet` and `ong-codex` on PATH.
+run `ongleet-gui`; the package also installs `ongleet`, `ong-codex`, `ong-claude` and `ong-opencode` on PATH.
 The package uses regular application data, separate from `mise run dev`.
 Packages depend on the build host's system libraries; see
 [packaging details](docs/USAGE.md#install-a-local-ubuntu-package).

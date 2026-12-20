@@ -5,7 +5,7 @@ const SEED_NAME: &str = "Bash";
 const SEED_NAME: &str = "PowerShell";
 
 #[test]
-fn shipped_actions_cover_bundled_plugins_and_both_agents() {
+fn shipped_actions_cover_bundled_plugins_and_agents() {
     let actions = parse(DEFAULTS).unwrap();
     for manifest in crate::plugins::manifests() {
         let kind = manifest["id"].as_str().unwrap();
@@ -14,7 +14,7 @@ fn shipped_actions_cover_bundled_plugins_and_both_agents() {
             "Missing default action for {kind}"
         );
     }
-    for id in ["codex", "claude"] {
+    for id in ["codex", "claude", "opencode"] {
         let agent = actions.iter().find(|a| a.id == id).unwrap();
         assert_eq!(agent.kind, "terminal");
         assert_eq!(agent.config["executable"], format!("ong-{id}"));

@@ -31,8 +31,11 @@ pub struct Record {
 
 impl Record {
     /// Hooks retain their launch/conversation validation and input authority.
-    pub fn from_activity(activity: crate::codex::Activity, claude: bool) -> Option<Self> {
-        use crate::codex::Activity;
+    pub fn from_activity(
+        activity: crate::codex::Activity,
+        provider: crate::codex::Provider,
+    ) -> Option<Self> {
+        use crate::codex::{Activity, Provider};
         let (state, kind) = match activity {
             Activity::Starting | Activity::Working => (State::Working, None),
             Activity::Idle => (State::Idle, None),
@@ -43,7 +46,14 @@ impl Record {
         Some(Self {
             id: String::new(),
             state,
-            app: Some(if claude { "claude-code" } else { "codex" }.into()),
+            app: Some(
+                match provider {
+                    Provider::Claude => "claude-code",
+                    Provider::Codex => "codex",
+                    Provider::OpenCode => "opencode",
+                }
+                .into(),
+            ),
             kind,
             progress: None,
             title: None,

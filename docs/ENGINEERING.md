@@ -594,6 +594,17 @@ Claude questions use `AskUserQuestion`; `PostToolUseFailure` clears tool waits,
 while `StopFailure` and `Notification: idle_prompt` clear work without completion
 counts. Claude has no equivalent interrupt hook; idle notifications can lag.
 
+## OpenCode wrapper
+
+`Provider::OpenCode` shares the supervisor and launch validation. `--standalone`
+keeps tool environments scoped to the tab. `codex/opencode.mjs` runs in the v2
+TUI and sends only root session ID, activity and cumulative successful responses
+to the record helper. The plugin serializes writes and coalesces pending updates.
+During resume the initial home screen cannot clear a saved ID or release the
+input gate. The terminal's own OSC reports remain secondary to wrapper activity.
+Run `mise exec -- node scripts/check-opencode-wrapper.mjs` after building the
+debug binaries to exercise the plugin with a local TUI fixture.
+
 ## Experimental terminal migration
 
 The client advertises `terminalProtocol: 2` on each private PTY connect.

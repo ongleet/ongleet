@@ -283,7 +283,7 @@ snapshots and SDK `tabs.list` results, with `source: "osc"` or `"hooks"`.
 Records are runtime-only: WebView reload retains them without replaying status
 changes or capability replies; application restart starts with no records.
 
-`ong-codex` and `ong-claude` expose their existing validated hook activity through
+`ong-codex`, `ong-claude` and `ong-opencode` expose their validated activity through
 the same record shape. Hooks remain authoritative for those tabs; OSC cannot
 replace hook activity or duplicate their response notifications. Hook output may
 be captured by an agent, so wrappers retain their existing private control channel
@@ -434,6 +434,36 @@ Build the standalone helper with
 `mise exec -- cargo build --manifest-path src-tauri/Cargo.toml --offline --bin ong-claude`.
 Like `ong-codex`, it needs a running Ongleet instance for application CLI operations.
 
+## OpenCode conversation restoration
+
+Install OpenCode v2 on the machine running the Ongleet server (tested with
+2.6.6). Choose **OpenCode** from **New tab**. Existing project actions are
+preserved; add this entry under `actions:` if needed:
+
+```yaml
+- id: opencode
+  name: OpenCode
+  kind: terminal
+  config:
+    agentReceiver: true
+    executable: ong-opencode
+    args: []
+    env: {}
+```
+
+`ong-opencode` runs `opencode --standalone` so each tab's tools inherit its
+Ongleet environment. A [TUI plugin](https://opencode.ai/docs/build/plugins/cli)
+loaded via `OPENCODE_CLI_CONFIG_CONTENT` tracks the selected root conversation,
+work, questions, permissions and successful responses. No OpenCode configuration
+files are edited. The wrapper stores the conversation ID and activity under
+`opencode-sessions/` in Ongleet data. OpenCode owns the transcript.
+
+The wrapper restarts after two seconds, stopping after five rapid exits.
+Use `--no-restart` for a single run, `--fresh` to discard the saved ID on the
+first launch, and `--` before extra TUI options. Session, server and initial
+prompt options conflict with automatic restoration. From a shell, supply
+`ong-opencode --session-id ID --tab-id ID` using Ongleet's numeric IDs.
+
 ## External actions
 
 In **Edit project → Actions**, choose **External command** as the action type. Use the **Actions** button beside **New tab** to launch it. New tab lists terminal actions only, and new sessions automatically start the first terminal action even when external actions precede it. A project needs a terminal action to create a session.
@@ -457,7 +487,7 @@ Example entries in a project's `actions` list:
     args: ['--working-directory={{session.path}}']
 ```
 
-Use an installed executable with supported arguments. These examples require opt-in; the shipped terminal actions are the platform shell, Codex and Claude. Direct executable mode passes argument arrays without shell evaluation. External action executable, arguments, directory override and environment values support `{{session.path}}`, `{{session.name}}`, `{{session.id}}`, `{{project.path}}`, `{{project.name}}`, and `{{project.id}}`. Values come from current session metadata at launch, not a shell's current directory.
+Use an installed executable with supported arguments. These examples require opt-in; the shipped terminal actions are the platform shell, Codex, Claude and OpenCode. Direct executable mode passes argument arrays without shell evaluation. External action executable, arguments, directory override and environment values support `{{session.path}}`, `{{session.name}}`, `{{session.id}}`, `{{project.path}}`, `{{project.name}}`, and `{{project.id}}`. Values come from current session metadata at launch, not a shell's current directory.
 
 Substitution is a single literal pass, preserving spaces, Unicode, braces and shell metacharacters inside argument values. Unknown or unclosed placeholders fail the launch. Tilde and arbitrary environment-variable expansion are not supported. Placeholder expansion is for external actions only.
 
@@ -622,7 +652,7 @@ Keys use xterm legacy encodings. Arrows, Home and End follow the terminal's DEC
 cursor key mode, read from the live Ghostty emulator; Kitty keyboard protocol
 encodings are not produced. Each key is a separate write, 50 ms apart, so a lone
 Escape is not merged with the following key. Unlike `tab input`, keys bypass
-Codex/Claude startup gating, so `escape` or `ctrl+c` can interrupt an agent at any
+agent startup gating, so `escape` or `ctrl+c` can interrupt an agent at any
 time. Keys require an open terminal tab (hidden tabs work, and on-demand tabs are
 attached); success acknowledges writes, not their effect. The response includes
 `data.token`.
@@ -642,9 +672,9 @@ ongleet tab wait 43 --until exited --output 'Tests: .* passed'
 
 - `--until STATES`: a comma list of `idle`, `working`, `done`, `blocked`, `error`,
   `settled` (any of idle, done, blocked or error) and `exited`. States come from
-  `ong-codex`/`ong-claude` hooks or from [OSC 7501](#common-program-status-osc-7501)
-  reports, ranked like the sidebar (blocked, error, done, working, idle). Codex
-  and Claude hooks report idle rather than done when a turn ends. Programs without
+  `ong-codex`/`ong-claude`/`ong-opencode` hooks or from [OSC 7501](#common-program-status-osc-7501)
+  reports, ranked like the sidebar (blocked, error, done, working, idle). Agent
+  wrappers report idle when a turn ends. Programs without
   status reports only support `exited` and `--output`.
 - `--output REGEX`: a multi-line regular expression (1 KiB maximum) matched against
   the last `--lines` lines (default 50, maximum 500) of the terminal screen, read at
@@ -700,7 +730,7 @@ validation](APPEARANCE.md).
 
 Enable **Receive agent messages** in a terminal's configuration to offer it as an
 agent recipient. Ordinary terminals are excluded even when they accept `send-text`.
-The bundled Codex action enables this setting; existing tabs and custom actions
+The bundled Codex, Claude and OpenCode actions enable this setting; existing tabs and custom actions
 can enable it explicitly.
 
 Files, Notes and Diff use the same agent selector. A single available agent is
@@ -712,7 +742,7 @@ can be changed before sending. Failed or ambiguous sends are never retried autom
 
 After an acknowledged send, Files, Notes and Diff display the recipient's live
 activity: working, awaiting a reply or approval, idle, stopped or unavailable.
-Codex supplies these states through its existing hooks. Agents without activity
+The bundled wrappers supply these states through hooks. Agents without activity
 reporting show “Agent activity unavailable”. Updates follow metadata events,
 without polling or reading terminal output. “Idle” describes the agent's current
 state; it does not certify completion of the particular message sent.

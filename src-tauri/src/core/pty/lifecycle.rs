@@ -3,16 +3,20 @@ use crate::storage::{MetadataUpdate, RestartState};
 use crate::terminal_session::Channel;
 use crate::terminal_session::{Attachment, Launch, Output, Status, TerminalSession};
 
-// Wrapper errors include missing Codex on PATH. Retain the existing intent to
+fn wrapper_flag(executable: Option<&str>) -> Option<&'static str> {
+    match executable? {
+        "ong-codex" => Some(crate::codex::WRAPPER_FLAG),
+        "ong-claude" => Some(crate::codex::CLAUDE_WRAPPER_FLAG),
+        "ong-opencode" => Some(crate::codex::OPENCODE_WRAPPER_FLAG),
+        _ => None,
+    }
+}
+
+// Wrapper errors include missing agents on PATH. Retain the existing intent to
 // run, so the next application startup can retry after the environment is fixed.
 pub(crate) fn retry_codex_on_start(tab: &crate::session::PluginTab, status: &Status) -> bool {
     tab.resume_on_start
-        && matches!(
-            tab.config
-                .get("executable")
-                .and_then(|value| value.as_str()),
-            Some("ong-codex" | "ong-claude")
-        )
+        && wrapper_flag(tab.config["executable"].as_str()).is_some()
         && matches!(status, Status::Exited { code } if *code != 0)
 }
 
@@ -109,18 +113,13 @@ impl SessionRegistry {
         set_env("ONGLEET_TAB_ID", tab_id.to_string());
         // Resolve the opt-in wrapper through the running image, including after
         // rebuilds unlink that image. Never depend on a separately built helper.
-        if config.shell_command.is_none()
-            && matches!(executable.as_deref(), Some("ong-codex" | "ong-claude"))
+        if let Some(flag) =
+            wrapper_flag(executable.as_deref()).filter(|_| config.shell_command.is_none())
         {
-            let flag = if executable.as_deref() == Some("ong-claude") {
-                crate::codex::CLAUDE_WRAPPER_FLAG
-            } else {
-                crate::codex::WRAPPER_FLAG
-            };
             let data = self
                 .data_directory
                 .as_ref()
-                .ok_or("Codex resume requires persisted application data")?;
+                .ok_or("Agent resume requires persisted application data")?;
             executable = Some(
                 self.system
                     .paths

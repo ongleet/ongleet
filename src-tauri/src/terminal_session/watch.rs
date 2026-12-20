@@ -162,7 +162,7 @@ impl Watch {
     /// observed only as idle; `completed` marks a newly counted response.
     pub fn set_hooks(&self, activity: Option<crate::codex::Activity>, completed: bool) {
         let state = activity
-            .and_then(|activity| Record::from_activity(activity, false))
+            .and_then(|activity| Record::from_activity(activity, crate::codex::Provider::Codex))
             .map(|record| (record.state, record.kind));
         self.update(|inner| {
             if inner.hooks.is_some() {

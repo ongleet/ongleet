@@ -17,9 +17,9 @@ mise exec -- npm ci
 mise exec -- npm run build
 mise exec zig@0.17.1 -- cargo build --manifest-path src-tauri/Cargo.toml --release --locked \
   --no-default-features --features web,native-vt \
-  --bin ongleet-server --bin ongleet --bin ong-codex --bin ong-claude
+  --bin ongleet-server --bin ongleet --bin ong-codex --bin ong-claude --bin ong-opencode
 cd src-tauri/target/release
-tar -czf ongleet-server-linux-x86_64.tar.gz ongleet-server ongleet ong-codex ong-claude -C ../../.. licenses/ghostty
+tar -czf ongleet-server-linux-x86_64.tar.gz ongleet-server ongleet ong-codex ong-claude ong-opencode -C ../../.. licenses/ghostty
 ```
 
 Copy the archive to a compatible Linux x86-64 host. Extract the four binaries

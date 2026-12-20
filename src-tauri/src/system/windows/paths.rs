@@ -29,6 +29,7 @@ impl Image {
                     "ongleet.exe",
                     "ong-codex.exe",
                     "ong-claude.exe",
+                    "ong-opencode.exe",
                 ]
                 .map(|name| {
                     let path = directory.join(name);
@@ -169,7 +170,10 @@ impl SystemPaths for super::Windows {
         self.image.verified()
     }
     fn sibling_executable(&self, name: &str) -> Result<PathBuf, String> {
-        if !matches!(name, "ongleet-gui" | "ongleet" | "ong-codex" | "ong-claude") {
+        if !matches!(
+            name,
+            "ongleet-gui" | "ongleet" | "ong-codex" | "ong-claude" | "ong-opencode"
+        ) {
             return Err("Unknown bundled executable".into());
         }
         Ok(self

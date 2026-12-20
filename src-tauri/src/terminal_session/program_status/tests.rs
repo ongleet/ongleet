@@ -129,10 +129,18 @@ fn records_are_bounded_and_updates_preserve_the_most_recent() {
 
 #[test]
 fn wrappers_translate_to_common_records_without_changing_input_states() {
-    let question = Record::from_activity(crate::codex::Activity::Question, true).unwrap();
+    let question = Record::from_activity(
+        crate::codex::Activity::Question,
+        crate::codex::Provider::Claude,
+    )
+    .unwrap();
     assert_eq!(question.state, State::Blocked);
     assert_eq!(question.kind.as_deref(), Some("question"));
     assert_eq!(question.source, "hooks");
     assert_eq!(question.app.as_deref(), Some("claude-code"));
-    assert!(Record::from_activity(crate::codex::Activity::Stopped, false).is_none());
+    assert!(Record::from_activity(
+        crate::codex::Activity::Stopped,
+        crate::codex::Provider::Codex
+    )
+    .is_none());
 }

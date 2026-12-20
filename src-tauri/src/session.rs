@@ -667,24 +667,27 @@ pub struct TagIndicator {
     pub members: Vec<String>,
 }
 
-pub(crate) fn is_claude_tab(tab: &PluginTab) -> bool {
-    tab.config["executable"]
-        .as_str()
-        .and_then(|value| std::path::Path::new(value).file_name())
-        .is_some_and(|name| name == "ong-claude" || name == "ong-claude.exe")
+pub(crate) fn wrapper_provider(tab: &PluginTab) -> Option<crate::codex::Provider> {
+    use crate::codex::Provider;
+    let name = std::path::Path::new(tab.config["executable"].as_str()?)
+        .file_name()?
+        .to_str()?;
+    match name.strip_suffix(".exe").unwrap_or(name) {
+        "ong-codex" => Some(Provider::Codex),
+        "ong-claude" => Some(Provider::Claude),
+        "ong-opencode" => Some(Provider::OpenCode),
+        _ => None,
+    }
+}
+
+// Legacy hook reporters may have no configured executable.
+pub(crate) fn activity_provider(tab: &PluginTab) -> crate::codex::Provider {
+    wrapper_provider(tab).unwrap_or(crate::codex::Provider::Codex)
 }
 
 /// Recognize opt-in wrappers without treating arbitrary status reporters as Codex.
 pub(crate) fn is_wrapper_tab(tab: &PluginTab) -> bool {
-    tab.config["executable"]
-        .as_str()
-        .and_then(|value| std::path::Path::new(value).file_name())
-        .is_some_and(|name| {
-            matches!(
-                name.to_str(),
-                Some("ong-codex" | "ong-codex.exe" | "ong-claude" | "ong-claude.exe")
-            )
-        })
+    wrapper_provider(tab).is_some()
 }
 
 pub(crate) fn program_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
@@ -727,11 +730,11 @@ pub(crate) fn program_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
     })
 }
 
-pub(crate) fn codex_summary(tabs: &[PluginTab]) -> Option<SessionTag> {
-    agent_summary(tabs, false)
-}
-pub(crate) fn agent_summary(tabs: &[PluginTab], claude: bool) -> Option<SessionTag> {
-    use crate::codex::Activity;
+pub(crate) fn agent_summary(
+    tabs: &[PluginTab],
+    provider: crate::codex::Provider,
+) -> Option<SessionTag> {
+    use crate::codex::{Activity, Provider};
     let indicators: Vec<_> = [
         (Activity::Question, "Question", "#f59e0b"),
         (Activity::Starting, "Starting", "#f59e0b"),
@@ -745,7 +748,9 @@ pub(crate) fn agent_summary(tabs: &[PluginTab], claude: bool) -> Option<SessionT
         let members: Vec<_> = tabs
             .iter()
             .filter(|tab| {
-                tab.is_open && is_claude_tab(tab) == claude && tab.codex_activity == Some(state)
+                tab.is_open
+                    && tab.codex_activity == Some(state)
+                    && activity_provider(tab) == provider
             })
             .map(|tab| tab.name.clone())
             .collect();
@@ -758,7 +763,12 @@ pub(crate) fn agent_summary(tabs: &[PluginTab], claude: bool) -> Option<SessionT
     })
     .collect();
     (!indicators.is_empty()).then(|| SessionTag {
-        name: if claude { "Claude" } else { "Codex" }.into(),
+        name: match provider {
+            Provider::Codex => "Codex",
+            Provider::Claude => "Claude",
+            Provider::OpenCode => "OpenCode",
+        }
+        .into(),
         background: None,
         dot: None,
         priority: 100,
@@ -978,18 +988,7 @@ impl SessionRegistry {
 
     pub fn is_codex_tab(&self, tab_id: u64) -> Result<bool, String> {
         let tab = self.runtime_tab(tab_id)?;
-        let wrapper = tab
-            .config
-            .get("executable")
-            .and_then(|value| value.as_str())
-            .and_then(|value| std::path::Path::new(value).file_name())
-            .is_some_and(|name| {
-                name == "ong-codex"
-                    || name == "ong-codex.exe"
-                    || name == "ong-claude"
-                    || name == "ong-claude.exe"
-            });
-        Ok(wrapper || self.runtime.codex_activity.contains_key(&tab_id))
+        Ok(is_wrapper_tab(tab) || self.runtime.codex_activity.contains_key(&tab_id))
     }
 
     pub fn ensure_agent_input_ready(&self, tab_id: u64) -> Result<(), String> {
@@ -1043,16 +1042,12 @@ impl SessionRegistry {
             .data_directory
             .as_ref()
             .ok_or("Application data is unavailable")?;
-        let provider = if session
+        let provider = session
             .tabs
             .iter()
             .find(|t| t.id == tab_id)
-            .is_some_and(is_claude_tab)
-        {
-            crate::codex::Provider::Claude
-        } else {
-            crate::codex::Provider::Codex
-        };
+            .map(activity_provider)
+            .ok_or("Terminal tab is unavailable")?;
         if let Some(activity) =
             crate::codex::activity_for_provider(data, session_id, tab_id, launch, provider)?
         {

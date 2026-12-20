@@ -1039,14 +1039,22 @@ fn mixed_provider_activity_uses_independent_sidebar_groups() {
     registry.create("Mixed agents".into(), root.path()).unwrap();
     let session = registry.workspace.sessions[0].id;
     registry.create_tab(session).unwrap();
+    registry.create_tab(session).unwrap();
     let tabs = &mut registry.workspace.sessions[0].tabs;
     tabs[0].config["executable"] = serde_json::json!("ong-codex");
     tabs[1].config["executable"] = serde_json::json!("ong-claude");
+    tabs[2].config["executable"] = serde_json::json!("ong-opencode");
     for tab in tabs.iter_mut() {
         tab.resume_on_start = true;
     }
     let codex = tabs[0].id;
     let claude = tabs[1].id;
+    let opencode = tabs[2].id;
+    assert!(registry.ensure_agent_input_ready(opencode).is_err());
+    registry
+        .runtime
+        .codex_activity
+        .insert(opencode, Activity::Approval);
     registry
         .runtime
         .codex_activity
@@ -1073,6 +1081,12 @@ fn mixed_provider_activity_uses_independent_sidebar_groups() {
     let tags = &snapshot.sessions[0].tags;
     let codex_tag = tags.iter().find(|tag| tag.name == "Codex").unwrap();
     let claude_tag = tags.iter().find(|tag| tag.name == "Claude").unwrap();
+    assert_eq!(
+        records[2].program_status[0].app.as_deref(),
+        Some("opencode")
+    );
+    let opencode_tag = tags.iter().find(|tag| tag.name == "OpenCode").unwrap();
+    assert_eq!(opencode_tag.indicators[0].label, "Awaiting approval");
     assert_eq!(codex_tag.indicators.len(), 1);
     assert_eq!(codex_tag.indicators[0].label, "Working");
     assert_eq!(codex_tag.indicators[0].count, 1);

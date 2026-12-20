@@ -1,4 +1,6 @@
-//! Opt-in Codex and Claude Code restoration with a shared contained supervisor.
+//! Opt-in agent restoration with a shared contained supervisor.
+#[path = "codex/opencode.rs"]
+mod opencode;
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -10,29 +12,35 @@ pub const WRAPPER_FLAG: &str = "--internal-codex-wrapper";
 const RECORD_FLAG: &str = "--internal-codex-record";
 pub const CLAUDE_WRAPPER_FLAG: &str = "--internal-claude-wrapper";
 const CLAUDE_RECORD_FLAG: &str = "--internal-claude-record";
+pub const OPENCODE_WRAPPER_FLAG: &str = "--internal-opencode-wrapper";
+const OPENCODE_RECORD_FLAG: &str = "--internal-opencode-record";
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Provider {
     Codex,
     Claude,
+    OpenCode,
 }
 impl Provider {
     pub fn mapping_directory(self) -> &'static str {
         match self {
             Self::Codex => "codex-sessions",
             Self::Claude => "claude-sessions",
+            Self::OpenCode => "opencode-sessions",
         }
     }
     fn name(self) -> &'static str {
         match self {
             Self::Codex => "Codex",
             Self::Claude => "Claude Code",
+            Self::OpenCode => "OpenCode",
         }
     }
     fn record_flag(self) -> &'static str {
         match self {
             Self::Codex => RECORD_FLAG,
             Self::Claude => CLAUDE_RECORD_FLAG,
+            Self::OpenCode => OPENCODE_RECORD_FLAG,
         }
     }
 }
@@ -99,13 +107,21 @@ fn write_state(
     if bytes.len() > LIMIT as usize {
         return Err("Codex session file is too large".into());
     }
+    write_private(system, path, &bytes)
+}
+
+fn write_private(
+    system: &crate::system::SystemServices,
+    path: &Path,
+    bytes: &[u8],
+) -> Result<(), String> {
     let temp = path.with_extension(format!("{}.tmp", nonce(system)?));
     let result = (|| {
         let mut file = system
             .files
             .open_private(&temp, crate::system::PrivateOpen::New)
             .map_err(|e| e.to_string())?;
-        file.write_all(&bytes).map_err(|e| e.to_string())?;
+        file.write_all(bytes).map_err(|e| e.to_string())?;
         file.sync_all().map_err(|e| e.to_string())?;
         system
             .files
@@ -653,7 +669,12 @@ pub fn run_if_requested(system: &crate::system::SystemServices) -> bool {
     };
     if !matches!(
         flag.as_str(),
-        WRAPPER_FLAG | RECORD_FLAG | CLAUDE_WRAPPER_FLAG | CLAUDE_RECORD_FLAG
+        WRAPPER_FLAG
+            | RECORD_FLAG
+            | CLAUDE_WRAPPER_FLAG
+            | CLAUDE_RECORD_FLAG
+            | OPENCODE_WRAPPER_FLAG
+            | OPENCODE_RECORD_FLAG
     ) {
         return false;
     }
@@ -683,15 +704,19 @@ fn log_hook_error(system: &crate::system::SystemServices, error: &str) -> std::i
 }
 
 pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>) {
-    let provider = if matches!(flag, CLAUDE_WRAPPER_FLAG | CLAUDE_RECORD_FLAG) {
-        Provider::Claude
-    } else {
-        Provider::Codex
+    let provider = match flag {
+        CLAUDE_WRAPPER_FLAG | CLAUDE_RECORD_FLAG => Provider::Claude,
+        OPENCODE_WRAPPER_FLAG | OPENCODE_RECORD_FLAG => Provider::OpenCode,
+        _ => Provider::Codex,
     };
     let name = provider.name();
     let result = (|| {
         let mut extra = args;
         if extra.first().is_some_and(|a| a == "--help" || a == "-h") {
+            if provider == Provider::OpenCode {
+                println!("ong-opencode [--session-id ID --tab-id ID] [--fresh] [--no-restart] [-- OPENCODE_OPTIONS...]\nResume this tab's OpenCode v2 conversation in a private server. --fresh starts a new conversation.\nAutomatically restart after exit; close the tab to stop. --no-restart runs once.");
+                return Ok(());
+            }
             if provider == Provider::Claude {
                 println!("ong-claude [--session-id ID --tab-id ID] [--fresh] [--no-restart] [-- CLAUDE_OPTIONS...]\nResume this tab's saved Claude Code conversation, or start one if absent.\nAutomatically restart after exit; close the tab to stop. --no-restart runs once.\nHooks and Ongleet context apply only to this invocation; normal Claude permissions remain enabled.");
                 return Ok(());
@@ -700,6 +725,14 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
             return Ok(());
         }
         let path = session_path_for(system, provider)?;
+        if flag == OPENCODE_RECORD_FLAG {
+            return opencode::record(
+                system,
+                &path,
+                &required("ONGLEET_CODEX_LAUNCH")?,
+                std::io::stdin().lock(),
+            );
+        }
         if flag == provider.record_flag() {
             return record_for(
                 system,
@@ -723,10 +756,14 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
         if extra.first().is_some_and(|a| a == "--") {
             extra.remove(0);
         }
-        let hook = system.paths.hook_command(
-            &required("ONGLEET_CODEX_HOOK_EXE")?,
-            &[provider.record_flag()],
-        )?;
+        let hook = if provider == Provider::OpenCode {
+            opencode::configure(system, &path, &extra)?
+        } else {
+            system.paths.hook_command(
+                &required("ONGLEET_CODEX_HOOK_EXE")?,
+                &[provider.record_flag()],
+            )?
+        };
         let mut state = begin(system, &path, fresh)?;
         // Keep terminal-generated interrupts directed at Codex without killing
         // its supervisor. The child restores normal dispositions before exec.
@@ -747,25 +784,29 @@ pub fn run(system: &crate::system::SystemServices, flag: &str, args: Vec<String>
                 std::io::stdout().flush().map_err(|e| e.to_string())?;
             }
             let started = std::time::Instant::now();
+            let mut env = std::collections::BTreeMap::from([(
+                "ONGLEET_CODEX_LAUNCH".into(),
+                state.launch.clone(),
+            )]);
+            let (executable, args) = match provider {
+                Provider::Claude => ("claude", claude_args(&state, &hook, &extra)),
+                Provider::Codex => ("codex", codex_args(&state, &hook, &extra)),
+                Provider::OpenCode => {
+                    env.insert("OPENCODE_CLI_CONFIG_CONTENT".into(), hook.clone());
+                    env.insert(
+                        "ONGLEET_OPENCODE_RESUME".into(),
+                        state.conversation.clone().unwrap_or_default(),
+                    );
+                    ("opencode", opencode::args(&state, &extra))
+                }
+            };
             let status = system
                 .processes
                 .spawn(
                     crate::system::ProcessLaunch {
-                        executable: if provider == Provider::Claude {
-                            "claude"
-                        } else {
-                            "codex"
-                        }
-                        .into(),
-                        args: if provider == Provider::Claude {
-                            claude_args(&state, &hook, &extra)
-                        } else {
-                            codex_args(&state, &hook, &extra)
-                        },
-                        env: std::collections::BTreeMap::from([(
-                            "ONGLEET_CODEX_LAUNCH".into(),
-                            state.launch.clone(),
-                        )]),
+                        executable: executable.into(),
+                        args,
+                        env,
                         cwd: None,
                     },
                     crate::system::ProcessMode::Inherited,

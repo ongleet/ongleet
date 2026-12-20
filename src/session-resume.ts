@@ -40,7 +40,7 @@ function waitingForStartup(tab: PluginTab, status: ProcessStatus | null | undefi
   // A running wrapper only confirms the PTY, not agent readiness.
   return (
     !!executable &&
-    /(?:^|[\\/])ong-(codex|claude)(?:\.exe)?$/.test(executable) &&
+    /(?:^|[\\/])ong-(codex|claude|opencode)(?:\.exe)?$/.test(executable) &&
     (!tab.codexActivity || tab.codexActivity === 'starting')
   );
 }
