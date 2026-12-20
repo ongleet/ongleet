@@ -5,10 +5,16 @@
 - Write repository text in English; match the user’s conversation language.
 - Use `mise exec --` for Node/Rust commands; use `vim` for interactive editing.
 - Use `ONGLEET_DEBUG=1` to enable diagnostic logging. Gate future debug diagnostics behind this shared variable instead of adding separate flags. Launch with `ONGLEET_DEBUG=1 mise exec -- npm run tauri -- dev`.
-- Read `MEMORY.ignore.md` at task start when present. Keep useful dated entries around ten words each; update after work. Keep `TODO.ignore.md` limited to unfinished work.
+- Keep `TODO.ignore.md` limited to unfinished work.
 - Preserve Ghostty, Rust-owned PTYs, bounded IPC and cgroup containment. Do not modify shell/Codex configuration automatically.
 - Keep the server (managed `--server` or standalone `ongleet-server`) as the only live registry, SQLite writer and PTY owner. Keep Tauri handles and Ghostty in the client. Preserve separate desktop and public CLI protocols.
 - No Electron, xterm.js runtime, tmux, automatically installed daemon, automatic Git discovery, worktree management, setup scripts or product agent orchestration. Explicit session-linked read-only PR status is supported.
+
+## Workspace memory
+
+- Use the `path-memory` MCP server, project `workspace`, for memory and handoffs. Do not maintain separate memory or handoff files in the repository.
+- At task start, run `path-memory where` from the workspace. Read `handoff.md` with `bm_read` and search relevant notes with `bm_search`. Use the directory's workspace across sessions. If MCP points elsewhere, use the Markdown at the reported location.
+- After meaningful progress, record concise dated decisions, checks, limitations and next steps. Re-read the note and pass its current `expected_checksum` to `bm_edit`; use `bm_write` for new notes. Never store secrets or raw prompts.
 
 ## Read only what the task needs
 
